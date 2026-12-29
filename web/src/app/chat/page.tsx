@@ -36,6 +36,9 @@ export default function ChatPage() {
 
   const [resultData, setResultData] = useState<ExtractionResult | null>(null);
   const [message, setMessage] = useState<string | React.ReactNode | null>(null);
+  // The photo or voice note that failed, kept so it can be sent again by hand.
+  const [retry, setRetry] = useState<File | null>(null);
+  const [isRecording, setIsRecording] = useState(false);
 
   const steps = useMemo(() => {
     const map: Record<ProcessingMode, string[]> = {
@@ -47,8 +50,7 @@ export default function ChatPage() {
       ],
       image: [
         "Uploading receipt...",
-        "Reading text from image...",
-        "Extracting merchant and amount...",
+        "Reading the photo...",
         "Categorizing transaction...",
         "Saving to ledger...",
       ],
@@ -81,13 +83,19 @@ export default function ChatPage() {
     setIsLoading(true);
     setMessage(null);
     setResultData(null);
+    setRetry(null);
+
+    let sent = false;
+    let response: Response | undefined;
+    // Set when the failure does not tell us whether the expense was saved.
+    let maybeSaved = false;
 
     try {
       const token = await getToken();
       const API_BASE =
         process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000";
 
-      let response;
+      sent = true;
 
       if (files && files.length > 0) {
         const formData = new FormData();
@@ -119,7 +127,11 @@ export default function ChatPage() {
 
       if (!response.ok) {
         const { detail } = await response.json().catch(() => ({}));
-        throw new Error(typeof detail === "string" ? detail : "Could not read that. Try again.");
+        // Our own 502 to 504 replies say nothing was saved. A crash, or a reply from the host, may not.
+        maybeSaved = response.status === 500 || (response.status > 500 && typeof detail !== "string");
+        const fallback =
+          response.status === 413 ? "That upload is too big. Try a smaller one." : "Could not read that. Try again.";
+        throw new Error(typeof detail === "string" ? detail : fallback);
       }
 
       const result = await response.json();
@@ -149,7 +161,28 @@ export default function ChatPage() {
       }
     } catch (error) {
       console.error("Error:", error);
-      setMessage(error instanceof Error ? error.message : "An error occurred");
+      // No error reply at all: the connection dropped, or the reply was cut off.
+      const dropped = sent && (!response || response.ok);
+      const reason = dropped
+        ? "The connection dropped before we heard back."
+        : error instanceof Error ? error.message : "An error occurred";
+      setMessage(
+        dropped || maybeSaved ? (
+          <div className="flex flex-col items-center gap-1">
+            <span>{reason}</span>
+            <span className="text-sm text-cream-soft">
+              It may already be saved.{" "}
+              <Link href="/transactions" className="text-cream underline">
+                Check your transactions
+              </Link>{" "}
+              before trying again.
+            </span>
+          </div>
+        ) : (
+          reason
+        ),
+      );
+      setRetry(files?.[0] ?? null);
       setIsLoading(false);
     }
   };
@@ -185,6 +218,7 @@ export default function ChatPage() {
             <PromptInputBox
               onSend={handleSendMessage}
               isLoading={isLoading}
+              onRecordingChange={setIsRecording}
               placeholder="Type, snap or say what you spent"
             />
           </div>
@@ -197,8 +231,19 @@ export default function ChatPage() {
 
           {message && !resultData && (
             <div role="status" className="text-center animate-in fade-in slide-in-from-bottom-2 motion-reduce:animate-none">
-              <div className="inline-flex items-center gap-3 rounded-2xl border border-night-line bg-night-raised px-5 py-3 text-cream">
+              <div className="inline-flex flex-col items-center gap-3 rounded-2xl border border-night-line bg-night-raised px-5 py-3 text-cream">
                 <div>{message}</div>
+                {retry && (
+                  <button
+                    type="button"
+                    // A request started mid-recording would collide with the voice note.
+                    disabled={isRecording}
+                    onClick={() => handleSendMessage("", [retry])}
+                    className="min-h-10 cursor-pointer rounded-full bg-mustard px-5 text-sm font-semibold text-ink transition-transform duration-150 active:scale-[0.97] disabled:cursor-default disabled:opacity-50"
+                  >
+                    Try again
+                  </button>
+                )}
               </div>
             </div>
           )}

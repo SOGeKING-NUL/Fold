@@ -309,7 +309,7 @@ def test_upload_is_checked_and_stays_in_memory(client, monkeypatch):
     cases = [
         (b"not a pdf", 400, "Upload a PDF file."),
         (b"%PDF-" + bytes(3 * 1024 * 1024), 400, "Couldn't read this PDF."),
-        (b"%PDF-" + bytes(10 * 1024 * 1024), 413, "This PDF is larger than 10 MB."),
+        (b"%PDF-" + bytes(4 * 1024 * 1024), 413, "This PDF is larger than 4 MB."),
         (make_pdf(SIMPLE, password="x"), 400, LOCKED),
         (make_pdf([[(30, "Nothing to see here")]]), 400, "No transactions found in this PDF."),
     ]

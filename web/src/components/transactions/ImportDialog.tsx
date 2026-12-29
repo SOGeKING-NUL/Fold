@@ -15,9 +15,8 @@ import {
   type StatementRow,
 } from "@/lib/api";
 import { capitalize, formatINR } from "@/lib/format";
+import { MAX_UPLOAD_BYTES } from "@/lib/upload";
 import { FIELD, PRIMARY, SECONDARY } from "./styles";
-
-const MAX_BYTES = 10 * 1024 * 1024;
 
 interface Props {
   auth: () => Promise<string>;
@@ -108,8 +107,8 @@ function Panel({ auth, onImported, keepRef }: Props & { keepRef: RefObject<boole
     if (next.type !== "application/pdf" && !/\.pdf$/i.test(next.name)) {
       return setError({ at: "file", text: "That is not a PDF. Download the statement from your bank as a PDF." });
     }
-    if (next.size > MAX_BYTES) {
-      return setError({ at: "file", text: "That file is over 10 MB. Try a shorter date range." });
+    if (next.size > MAX_UPLOAD_BYTES) {
+      return setError({ at: "file", text: "That file is over 4 MB. Try a shorter date range." });
     }
     setError(null);
     setFile(next);
@@ -222,7 +221,7 @@ function Panel({ auth, onImported, keepRef }: Props & { keepRef: RefObject<boole
                 <FileUp aria-hidden className="mx-auto mb-2 size-6 text-mustard" />
                 <span className="block break-all font-semibold">{file ? file.name : "Choose a PDF or drop it here"}</span>
                 <span className="text-sm text-cream-soft">
-                  {file ? "Click to pick another" : "Up to 10 MB"}
+                  {file ? "Click to pick another" : "Up to 4 MB"}
                 </span>
               </label>
               {error?.at === "file" && <Problem text={error.text} />}

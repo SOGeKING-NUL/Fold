@@ -1,6 +1,7 @@
 import csv
 import io
 import math
+import re
 from calendar import monthrange
 from datetime import datetime, timedelta
 from typing import Literal
@@ -169,30 +170,54 @@ def list_accounts(user_ref: str) -> list[dict]:
     return repo_list_accounts(user_ref)
 
 
-def _find_account_by_hint(user_id: int, hint: str) -> dict | None:
+# Words that do not say which bank it is.
+_GENERIC_WORDS = frozenset(
+    "a ac account acc bank c card credit current debit india limited ltd my of "
+    "salary saving savings the".split()
+)
+# Full names to the short ones. Order matters: "bank of india" is inside other names.
+_BANK_ALIASES = (
+    ("state bank of india", "sbi"), ("union bank of india", "union"),
+    ("central bank of india", "cbi"), ("bank of india", "boi"), ("bank of baroda", "bob"),
+    ("punjab national bank", "pnb"), ("indian overseas bank", "iob"),
+    ("kotak mahindra", "kotak"), ("idfc first", "idfc"),
+)
+
+
+def _bank_words(text: str | None) -> set[str]:
+    words = " " + " ".join(re.findall(r"\w+", (text or "").lower())) + " "
+    for full, short in _BANK_ALIASES:
+        words = words.replace(f" {full} ", f" {short} ")
+    return set(words.split()) - _GENERIC_WORDS
+
+
+def _find_account_by_hint(user_id: int, hint: str, default_account_id: int | None = None) -> dict | None:
     """
-    Find account by fuzzy matching on bank hint.
-    Matches against account name and institution name (case-insensitive, partial match).
+    The account a bank hint points to, by whole words of its name and institution.
+    The closest match wins and a tie goes to the default account; otherwise None,
+    rather than a guess.
     """
-    all_accounts = list_accounts_by_user_id(user_id)
-    hint_lower = hint.lower().strip()
-    
-    # First try exact match on name
-    for acc in all_accounts:
-        if acc["name"].lower() == hint_lower:
-            return acc
-    
-    # Then try partial match on name or institution
-    for acc in all_accounts:
-        name_lower = acc["name"].lower()
-        inst_lower = (acc.get("institution_name") or "").lower()
-        
-        # Check if hint is contained in name or institution
-        if hint_lower in name_lower or hint_lower in inst_lower:
-            _logger.info(f"Fuzzy matched bank hint '{hint}' to account '{acc['name']}'")
-            return acc
-    
-    return None
+    wanted = _bank_words(hint)
+    best, matches = 0, []
+    for acc in list_accounts_by_user_id(user_id):
+        name, institution = _bank_words(acc["name"]), _bank_words(acc.get("institution_name"))
+        if acc["name"].lower() == hint.lower().strip():
+            score = 3
+        elif wanted and wanted in (name, institution):
+            score = 2
+        elif wanted and wanted <= name | institution:
+            score = 1
+        else:
+            continue
+        if score > best:
+            best, matches = score, [acc]
+        elif score == best:
+            matches.append(acc)
+
+    if len(matches) > 1:
+        matches = ([a for a in matches if a["id"] == default_account_id]
+                   or [a for a in matches if a["is_default"]])
+    return matches[0] if len(matches) == 1 else None
 
 
 def post_expense(
@@ -221,47 +246,26 @@ def post_expense(
     resolved_method = "unknown"
     resolved_account_name = "unknown"
 
-    _logger.info("="*80)
-    _logger.info(f"[ExpenseResolution] Starting account resolution for user {user_ref}")
-    _logger.info(f"  INPUT DATA:")
-    _logger.info(f"    - description: {description}")
-    _logger.info(f"    - amount: {amount}")
-    _logger.info(f"    - payment_method: {payment_method}")
-    _logger.info(f"    - payment_provider: {payment_provider}")
-    _logger.info(f"    - bank_hint: {bank_hint}")
-    _logger.info(f"    - funding_account_name: {funding_account_name}")
-    _logger.info(f"    - category: {category}")
-
-    all_accounts = list_accounts_by_user_id(user["id"])
-    _logger.info(f"  AVAILABLE ACCOUNTS:")
-    for acc in all_accounts:
-        _logger.info(f"    - {acc['name']} (type={acc['account_type']}, institution={acc.get('institution_name')}, is_default={acc.get('is_default')})")
-
     # Priority 1: Explicit funding account name
     if funding_account_name:
-        _logger.info(f"  [Priority 1] Checking explicit funding_account_name: {funding_account_name}")
         acc = get_account_by_name(user["id"], funding_account_name)
         if acc:
             account_id = acc["id"]
             resolved_method = "explicit_funding_account"
             resolved_account_name = acc["name"]
-            _logger.info(f"    ✓ MATCHED: {acc['name']} (id={acc['id']})")
-        else:
-            _logger.info(f"    ✗ NO MATCH")
     
     # Priority 2: Bank hint (from NLP or OCR)
     if not account_id and bank_hint:
         hint_lower = bank_hint.lower().strip()
-        _logger.info(f"  [Priority 2] Checking bank_hint: '{bank_hint}'")
         if hint_lower == "cash":
-            acc = _find_account_by_hint(user["id"], "cash")
+            acc = _find_account_by_hint(user["id"], "cash", user.get("default_account_id"))
             if not acc:
                 acc = ensure_cash_wallet_account(user_ref)
             account_id = acc["id"]
             resolved_method = "bank_hint_cash"
             resolved_account_name = acc["name"]
         else:
-            acc = _find_account_by_hint(user["id"], bank_hint)
+            acc = _find_account_by_hint(user["id"], bank_hint, user.get("default_account_id"))
             if acc:
                 account_id = acc["id"]
                 resolved_method = "bank_hint_fuzzy"
@@ -297,8 +301,6 @@ def post_expense(
         
     if not account_id:
         raise ValueError("Could not determine funding source. Please set a default account or link a payment profile.")
-    
-    _logger.info(f"  ✅ FINAL RESOLUTION: {resolved_account_name} ({resolved_method})")
     
     txn = create_transaction(
         clerk_user_id=user_ref,

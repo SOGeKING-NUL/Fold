@@ -1,92 +1,59 @@
 """
-Speech-to-Text (STT) Transcription Module
-==========================================
-Converts voice notes into text using Sarvam AI's speech-to-text API.
-
-Architecture Summary:
-    1. Reads audio file.
-    2. Sends audio to Sarvam AI (saaras:v3 model) for highly accurate 
-       Indian-dialect (Hinglish/Hindi/English) transcription.
-    3. Returns the raw transcript string.
-
-Dependencies:
-    - requests
-
-Usage:
-    from stt.transcriber import transcribe_audio
-    transcript = transcribe_audio("voice_note.ogg", api_key="your_sarvam_key")
-    print(transcript)
+Speech-to-Text (STT)
+====================
+Turns a voice note into romanised Hinglish or English, which is what the trained
+model reads (not Devanagari). Sarvam is used when its key is set, Groq's Whisper
+otherwise. The audio stays in memory and neither it nor the transcript is logged.
 """
 
-import logging
-import os
+import re
+
 import requests
 
-_logger = logging.getLogger(__name__)
+SARVAM_URL = "https://api.sarvam.ai/speech-to-text"
+GROQ_URL = "https://api.groq.com/openai/v1/audio/transcriptions"
+GROQ_MODEL = "whisper-large-v3-turbo"
 
-def transcribe_audio(audio_path: str, api_key: str) -> str:
+
+def transcribe_audio(
+    audio: bytes,
+    filename: str,
+    content_type: str,
+    sarvam_api_key: str = "",
+    groq_api_key: str = "",
+) -> str:
     """
-    Transcribe an audio file to text via Sarvam AI API.
-
-    Args:
-        audio_path: Path to the audio file.
-        api_key: Sarvam AI API subscription key.
-
-    Returns:
-        The raw transcript string.
+    Raises requests.RequestException if the provider cannot be reached or refuses,
+    and ValueError if its reply cannot be read.
     """
-    if not api_key:
-        raise ValueError("Sarvam API key is required")
-
-    _logger.info(f"[STT] Transcribing via Sarvam: {audio_path}")
-
-    if not os.path.exists(audio_path):
-        raise FileNotFoundError(f"Audio file not found: {audio_path}")
-
-    url = "https://api.sarvam.ai/speech-to-text"
-    headers = {
-        "api-subscription-key": api_key
-    }
-
-    with open(audio_path, "rb") as f:
-        files = {
-            "file": (os.path.basename(audio_path), f, "audio/mpeg")
-        }
-        data = {
-            "model": "saaras:v3",
-            "language_code": "hi-IN",
-            "mode": "translit"
-        }
-        
-        response = requests.post(url, headers=headers, files=files, data=data, timeout=60)
-    
+    files = {"file": (filename, audio, content_type)}
+    if sarvam_api_key:
+        response = requests.post(
+            SARVAM_URL,
+            headers={"api-subscription-key": sarvam_api_key},
+            files=files,
+            data={"model": "saaras:v3", "language_code": "hi-IN", "mode": "translit"},
+            timeout=60,
+        )
+        key = "transcript"
+    else:
+        response = requests.post(
+            GROQ_URL,
+            headers={"Authorization": f"Bearer {groq_api_key}"},
+            files=files,
+            # language=en keeps the output in Latin script: left to itself Whisper writes
+            # Hindi in Devanagari. No style prompt: on noise it was paraphrased back with
+            # made-up amounts, which were then saved.
+            data={"model": GROQ_MODEL, "language": "en", "temperature": "0"},
+            timeout=30,
+        )
+        key = "text"
     response.raise_for_status()
-    
-    result_json = response.json()
-    transcript = result_json.get("transcript", "").strip()
-    
-    _logger.info(f"[STT] Transcript: {transcript}")
-    return transcript
 
-# ═══════════════════════════════════════════════════════════════════════
-# Test Runner
-# ═══════════════════════════════════════════════════════════════════════
-if __name__ == "__main__":
-    import sys
-    from dotenv import load_dotenv
+    body = response.json()
+    if not isinstance(body, dict) or not isinstance(body.get(key), str):
+        raise ValueError("Unexpected reply from the speech service")
+    transcript = body[key].strip()
 
-    load_dotenv("../../.env")
-    test_key = os.getenv("SARVAM_API_KEY")
-
-    if not test_key:
-        print("Error: SARVAM_API_KEY not found in .env")
-        sys.exit(1)
-
-    AUDIO = sys.argv[1] if len(sys.argv) > 1 else "../../audio_test.ogg"
-
-    try:
-        res = transcribe_audio(AUDIO, api_key=test_key)
-        print("\\n========== FINAL OUTPUT ==========")
-        print(res)
-    except Exception as e:
-        print(f"Error: {e}")
+    # Noise comes back as bare punctuation.
+    return transcript if re.search(r"\w", transcript) else ""

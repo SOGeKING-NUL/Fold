@@ -8,13 +8,13 @@ from types import SimpleNamespace
 import jwt
 import psycopg
 import pytest
+import requests
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from psycopg.pq import TransactionStatus
 from psycopg_pool import ConnectionPool
 
-from api import routes
 from api.controllers import (
     extraction_controller,
     import_controller,
@@ -33,9 +33,10 @@ IST = repo.IST
 ME, OTHER = "user_me", "user_other"
 WEB = "/api/v1/web"
 LEDGER = "/api/v1/ledger"
+PNG = b"\x89PNG\r\n\x1a\n" + bytes(16)  # enough to pass for a picture
 
 app = FastAPI()
-for module in (ledger_controller, web_controller, extraction_controller, routes):
+for module in (ledger_controller, web_controller, extraction_controller):
     app.include_router(module.router)
 
 
@@ -118,7 +119,7 @@ def test_the_real_app_mounts_every_router():
     from api.main import app as real_app
 
     mounted = set(real_app.openapi()["paths"])
-    for module in (ledger_controller, web_controller, import_controller):
+    for module in (ledger_controller, web_controller, extraction_controller, import_controller):
         paths = {route.path for route in module.router.routes}
         assert paths and paths <= mounted, module.__name__
 
@@ -159,21 +160,12 @@ def test_ledger_refuses_someone_elses_user_ref(monkeypatch):
     assert mine.get(f"{LEDGER}/accounts/{ME}").status_code == 200
 
 
-LEGACY_PATHS = [route.path for route in routes.router.routes]
-
-
-@pytest.mark.parametrize("path", LEGACY_PATHS)
-def test_every_extract_route_needs_a_token(path):
+@pytest.mark.parametrize("path", [route.path for route in extraction_controller.router.routes])
+def test_every_extract_route_needs_a_token(path, network):
     anonymous = TestClient(app)
-    assert anonymous.post(path).status_code == 401
     assert anonymous.post(path, json={"text": "x"}).status_code == 401
-    assert anonymous.post(path, files={"file": ("a.bin", b"x")}).status_code == 401
-
-
-def test_extract_router_covers_the_known_paths():
-    assert set(LEGACY_PATHS) == {
-        "/api/v1/extract/text", "/api/v1/extract/audio", "/api/v1/extract/image",
-        "/api/v1/debug/upi-logo"}
+    assert anonymous.post(path, files={"file": ("a.png", PNG)}).status_code == 401
+    assert not network.calls
 
 
 # ── Tokens ─────────────────────────────────────────────────────────────
@@ -431,6 +423,40 @@ def test_upi_link_matches_whatever_the_underscores(client, saved, detected):
     assert balance(wallet) == 99000
 
 
+@pytest.mark.parametrize("hint,accounts,expected", [
+    ("HDFC Bank", ["HDFC"], "HDFC"),
+    ("HDFC Bank", ["HDFC Savings"], "HDFC Savings"),
+    ("hdfc", [("Salary", "HDFC Bank Ltd")], "Salary"),
+    ("SBI", ["State Bank of India"], "State Bank of India"),
+    ("State Bank of India", [("Main", "SBI")], "Main"),
+    ("Bank of India", ["State Bank of India"], None),
+    ("Union Bank of India", ["Bank of India", "Union Bank"], "Union Bank"),
+    ("Axis Bank", ["Yes Bank"], None),
+    ("fi", ["Office", "Profit"], None),
+    ("SBI", ["SBIN wallet"], None),
+    ("Bank account", ["HDFC Bank"], None),
+    ("HDFC", ["HDFC Millennia", "HDFC"], "HDFC"),
+    # the first account made is the user's default
+    ("HDFC Bank", ["HDFC Savings", "HDFC"], "HDFC Savings"),
+    ("HDFC Bank", ["Axis", "HDFC Savings", "HDFC"], None),
+])
+def test_bank_hint_matches_whole_words_and_does_not_guess(hint, accounts, expected):
+    for entry in accounts:
+        name, institution = entry if isinstance(entry, tuple) else (entry, None)
+        ledger_service.create_account(ME, name, "bank", institution)
+    user = user_repository.get_user_by_clerk_id(ME)
+    found = ledger_service._find_account_by_hint(user["id"], hint, user["default_account_id"])
+    assert (found and found["name"]) == expected
+
+
+def test_bank_hint_books_the_expense_or_falls_through():
+    axis, savings = account("Axis"), account("HDFC Savings")
+    ledger_service.post_expense(ME, "manual", "x", 10, bank_hint="HDFC Bank")
+    assert (balance(axis), balance(savings)) == (100000, 99000)
+    ledger_service.post_expense(ME, "manual", "x", 10, bank_hint="Yes Bank")  # to the default
+    assert (balance(axis), balance(savings)) == (99000, 99000)
+
+
 def test_posting_honours_occurred_at(client):
     account()
     account("Wallet", "cash", rupees=0)
@@ -462,7 +488,7 @@ def test_extraction_reports_low_balance_as_400(client, kind):
     if kind == "text":
         res = client.post(url, json={"text": "lunch 100"})
     else:
-        res = client.post(url, files={"file": ("a.bin", b"x")})
+        res = client.post(url, files={"file": ("a.png", PNG)})
     assert res.status_code == 400
     assert res.json()["detail"].startswith("Insufficient balance in HDFC")
 
@@ -755,10 +781,167 @@ def test_extraction_returns_id_and_budget_alert(client, kind):
         url = f"{WEB}/extract/{kind}"
         if kind == "text":
             return client.post(url, json={"text": "lunch 100"}).json()
-        return client.post(url, files={"file": ("a.bin", b"x")}).json()
+        return client.post(url, files={"file": ("a.png", PNG)}).json()
 
     first = extract()
     assert first["ledger_result"]["id"] and first["budget_alert"] is None
     client.put(f"{WEB}/budgets/food", json={"limit_minor": 20000})
     assert extract()["budget_alert"] == {
         "category": "food", "limit_minor": 20000, "spent_minor": 20000, "status": "near"}
+
+
+# ── Photos and voice ───────────────────────────────────────────────────
+
+IMAGE = f"{WEB}/extract/image"
+AUDIO = f"{WEB}/extract/audio"
+
+
+def upload(client, url, data=PNG, name="a.png"):
+    return client.post(url, files={"file": (name, data)})
+
+
+def test_photo_is_read_saved_and_categorised(client, network, extractor, monkeypatch):
+    wallet = account()
+    network.seen = {"amount": 450, "payment_method": None, "payment_provider": "Google Pay",
+                    "description": "Paid to Sharma Cafe", "lines": ["Paid to Sharma Cafe", "450"]}
+    res = upload(client, IMAGE)
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["ledger_result"]["id"] and body["source"] == "image"
+    assert body["extracted_data"] == {
+        "amount": 450.0, "category": "food", "payment_method": "upi", "payment_provider": "gpay",
+        "bank_account": None, "ocr_text": "Paid to Sharma Cafe 450",
+        "raw_text": "Paid to Sharma Cafe 450"}
+    assert balance(wallet) == 55000
+    assert extractor.seen == [
+        "Paid to Sharma Cafe ; amount rs 450.0 ; provider gpay\nPaid to Sharma Cafe 450"]
+
+    (url, sent), = network.calls
+    assert url.startswith("https://api.groq.com/")
+    assert sent["json"]["model"] == "qwen/qwen3.8-27b"
+    assert sent["json"]["response_format"] == {"type": "json_object"}
+    image_url = sent["json"]["messages"][1]["content"][1]["image_url"]["url"]
+    assert image_url.startswith("data:image/png;base64,")
+
+    monkeypatch.setenv("GROQ_VISION_MODEL", "other/model")
+    upload(client, IMAGE)
+    assert network.calls[-1][1]["json"]["model"] == "other/model"
+    assert "reasoning_effort" not in network.calls[-1][1]["json"]
+
+
+@pytest.mark.parametrize("amount", [None, 0, -5, 9876543210, 412345678901, "lots"])
+def test_photo_without_a_usable_amount_saves_nothing(client, network, amount):
+    wallet = account()
+    network.seen = {"amount": amount, "lines": ["call 9876543210"]}
+    body = upload(client, IMAGE).json()
+    assert body["ledger_result"] == {"status": "skipped", "reason": "no_amount"}
+    assert balance(wallet) == 100000
+
+
+@pytest.mark.parametrize("data", [b"%PDF-1.7 not a photo", b"GIF89a....", b"RIFF0000WAVE"])
+def test_only_pictures_are_sent_for_reading(client, network, data):
+    res = upload(client, IMAGE, data, "receipt.jpg")
+    assert res.status_code == 415 and "JPG, PNG or WEBP" in res.json()["detail"]
+    assert not network.calls
+
+
+@pytest.mark.parametrize("url", [IMAGE, AUDIO])
+def test_upload_size_limit(client, network, url):
+    account()
+    cap = extraction_controller.MAX_UPLOAD_BYTES
+    res = upload(client, url, PNG + bytes(cap - len(PNG) + 1))
+    assert res.status_code == 413 and "4 MB" in res.json()["detail"]
+    assert not network.calls
+    assert upload(client, url, PNG + bytes(cap - len(PNG))).status_code == 200
+    assert upload(client, url, b"").status_code == 400
+
+
+@pytest.mark.parametrize("url", [IMAGE, AUDIO])
+@pytest.mark.parametrize("fail,status", [
+    ((429, {"error": {"message": "secret-detail"}}), 429),
+    ((401, {"error": {"message": "secret-detail"}}), 502),
+    ((500, b"secret-detail"), 502),
+    ((200, b"secret-detail"), 502),
+    ((200, {"unexpected": "secret-detail"}), 502),
+    (requests.Timeout("secret-detail"), 504),
+    (requests.ConnectionError("secret-detail"), 502),
+])
+def test_provider_failure_saves_nothing_and_leaks_nothing(client, network, url, fail, status):
+    wallet = account()
+    network.fail = fail
+    res = upload(client, url)
+    assert res.status_code == status, res.text
+    assert "Nothing was saved" in res.json()["detail"] and "secret" not in res.text
+    assert balance(wallet) == 100000
+    assert client.get(f"{WEB}/transactions?type=expense").json()["total"] == 0
+
+
+@pytest.mark.parametrize("url", [IMAGE, AUDIO])
+def test_without_a_key_the_upload_is_refused(client, network, monkeypatch, url):
+    monkeypatch.delenv("GROQ_API_KEY")
+    assert upload(client, url).status_code == 503
+    assert not network.calls
+
+
+@pytest.mark.parametrize("name,kind", [("my name.webm", "audio/webm"), ("note.mp4", "audio/mp4")])
+def test_voice_goes_to_groq_without_a_sarvam_key(client, network, name, kind):
+    account()
+    res = client.post(AUDIO, files={"file": (name, b"sound", f"{kind};codecs=x")})
+    assert res.status_code == 200, res.text
+    assert res.json()["extracted_data"]["transcript"] == "lunch 100"
+    (url, sent), = network.calls
+    assert url == "https://api.groq.com/openai/v1/audio/transcriptions"
+    assert sent["files"]["file"] == ("audio." + kind.split("/")[1], b"sound", kind)
+    assert sent["data"] == {"model": "whisper-large-v3-turbo", "language": "en", "temperature": "0"}
+
+
+def test_voice_goes_to_sarvam_when_its_key_is_set(client, network, monkeypatch):
+    monkeypatch.setenv("SARVAM_API_KEY", "sarvam-test")
+    monkeypatch.delenv("GROQ_API_KEY")
+    account()
+    res = client.post(AUDIO, files={"file": ("a.mp4", b"sound", "audio/mp4")})
+    assert res.status_code == 200, res.text
+    (url, sent), = network.calls
+    assert url == "https://api.sarvam.ai/speech-to-text"
+    assert sent["headers"] == {"api-subscription-key": "sarvam-test"}
+    assert sent["files"]["file"] == ("audio.mp4", b"sound", "audio/mp4")
+    assert sent["data"]["mode"] == "translit"
+
+
+@pytest.mark.parametrize("heard", ["", "  ", " ."])
+def test_silence_is_not_an_expense(client, network, heard):
+    wallet = account()
+    network.heard = heard
+    assert upload(client, AUDIO).status_code == 422
+    assert balance(wallet) == 100000
+
+
+def test_unexpected_errors_are_generic(client, extractor, monkeypatch, caplog):
+    def broken(text):
+        raise RuntimeError(text)  # as an error quoting its input would
+
+    monkeypatch.setattr(extractor, "extract", broken)
+    res = client.post(f"{WEB}/extract/text", json={"text": "chai 20"})
+    assert res.status_code == 500
+    assert res.json()["detail"] == "Something went wrong. Please try again."
+    assert "chai" not in caplog.text
+
+
+def test_saving_an_expense_logs_nothing_about_it(client, caplog):
+    account("Secret Bank")
+    caplog.set_level("DEBUG")
+    res = client.post(f"{WEB}/extract/text", json={"text": "private lunch 100"})
+    assert res.json()["ledger_result"]["id"]
+    for private in ("private lunch", "Secret Bank", ME):
+        assert all(private not in r.getMessage() for r in caplog.records
+                   if r.name.startswith(("api.", "stt.", "nlp."))), private
+
+
+def test_concurrent_expense_requests_cannot_overdraw(client):
+    wallet = account(rupees=300)
+    with TestClient(app) as shared, ThreadPoolExecutor(8) as pool:
+        codes = list(pool.map(
+            lambda _: shared.post(f"{WEB}/extract/text", json={"text": "lunch 100"}).status_code,
+            range(8)))
+    assert sorted(codes) == [200] * 3 + [400] * 5
+    assert balance(wallet) == 0

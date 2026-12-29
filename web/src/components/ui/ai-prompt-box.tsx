@@ -3,6 +3,7 @@ import * as TooltipPrimitive from "@radix-ui/react-tooltip";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { ArrowUp, Paperclip, Square, X, StopCircle, Mic } from "lucide-react";
 import { motion } from "framer-motion";
+import { shrinkImage } from "@/lib/upload";
 
 // Utility function for className merging
 const cn = (...classes: (string | undefined | null | false)[]) => classes.filter(Boolean).join(" ");
@@ -143,6 +144,9 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
 Button.displayName = "Button";
 
 // VoiceRecorder Component
+// The speech-to-text service takes at most 30 seconds. At 32 kbps that is about 120 KB.
+const MAX_RECORDING_SECONDS = 30;
+
 interface VoiceRecorderProps {
   isRecording: boolean;
   onStartRecording: () => void;
@@ -175,11 +179,18 @@ const VoiceRecorder: React.FC<VoiceRecorderProps> = ({
   }, [onStopRecording]);
 
   React.useEffect(() => {
+    // The mic permission can arrive after recording was cancelled.
+    let cancelled = false;
+    let limit: ReturnType<typeof setTimeout> | undefined;
     if (isRecording) {
       // Start recording - wait for permission before starting timer
       audioChunksRef.current = [];
       navigator.mediaDevices.getUserMedia({ audio: true })
         .then((stream) => {
+          if (cancelled) {
+            stream.getTracks().forEach(track => track.stop());
+            return;
+          }
           // Permission granted - now start the timer and recording
           onStartRecordingRef.current();
           timeRef.current = 0;
@@ -191,7 +202,7 @@ const VoiceRecorder: React.FC<VoiceRecorderProps> = ({
             });
           }, 1000);
           
-          const mediaRecorder = new MediaRecorder(stream);
+          const mediaRecorder = new MediaRecorder(stream, { audioBitsPerSecond: 32_000 });
           mediaRecorderRef.current = mediaRecorder;
           
           mediaRecorder.ondataavailable = (event) => {
@@ -201,7 +212,10 @@ const VoiceRecorder: React.FC<VoiceRecorderProps> = ({
           };
           
           mediaRecorder.onstop = () => {
-            const audioBlob = new Blob(audioChunksRef.current, { type: 'audio/webm' });
+            clearTimeout(limit);
+            // Safari records MP4, not WebM, so keep what the recorder says.
+            const type = mediaRecorder.mimeType.split(";")[0] || 'audio/webm';
+            const audioBlob = new Blob(audioChunksRef.current, { type });
             onStopRecordingRef.current(timeRef.current, audioBlob);
             
             // Stop all tracks to release microphone
@@ -210,6 +224,11 @@ const VoiceRecorder: React.FC<VoiceRecorderProps> = ({
           };
           
           mediaRecorder.start();
+          // Half a second early so the clip never runs past the limit.
+          limit = setTimeout(() => {
+            timeRef.current = MAX_RECORDING_SECONDS;
+            mediaRecorder.stop();
+          }, MAX_RECORDING_SECONDS * 1000 - 500);
         })
         .catch((err) => {
           console.error("Error accessing microphone:", err);
@@ -230,6 +249,8 @@ const VoiceRecorder: React.FC<VoiceRecorderProps> = ({
       }
     }
     return () => {
+      cancelled = true;
+      clearTimeout(limit);
       if (timerRef.current) clearInterval(timerRef.current);
       if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
           mediaRecorderRef.current.stop();
@@ -252,7 +273,9 @@ const VoiceRecorder: React.FC<VoiceRecorderProps> = ({
     >
       <div className="flex items-center gap-2 mb-3">
         <div className="h-2 w-2 rounded-full bg-tomato-lift animate-pulse" />
-        <span className="font-mono text-sm text-cream">{formatTime(time)}</span>
+        <span className="font-mono text-sm text-cream">
+          {formatTime(time)} / {formatTime(MAX_RECORDING_SECONDS)}
+        </span>
       </div>
       <div className="w-full h-10 flex items-center justify-center gap-0.5 px-4">
         {[...Array(visualizerBars)].map((_, i) => (
@@ -495,36 +518,45 @@ interface PromptInputBoxProps {
   isLoading?: boolean;
   placeholder?: string;
   className?: string;
+  onRecordingChange?: (recording: boolean) => void;
 }
 
 export const PromptInputBox = React.forwardRef((props: PromptInputBoxProps, ref: React.Ref<HTMLDivElement>) => {
-  const { onSend = () => {}, isLoading = false, placeholder = "Type your message here...", className } = props;
+  const { onSend = () => {}, isLoading = false, placeholder = "Type your message here...", className, onRecordingChange } = props;
 
   const [input, setInput] = React.useState("");
   const [files, setFiles] = React.useState<File[]>([]);
   const [filePreviews, setFilePreviews] = React.useState<{ [key: string]: string }>({});
   const [selectedImage, setSelectedImage] = React.useState<string | null>(null);
   const [isRecording, setIsRecording] = React.useState(false);
+  React.useEffect(() => onRecordingChange?.(isRecording), [isRecording, onRecordingChange]);
+
+  const [preparing, setPreparing] = React.useState(false);
+  const [notice, setNotice] = React.useState<string | null>(null);
+  // Only the latest pick wins: a slow photo must not replace a newer one.
+  const pickRef = React.useRef(0);
 
   const uploadInputRef = React.useRef<HTMLInputElement>(null);
   const promptBoxRef = React.useRef<HTMLDivElement>(null);
 
-  const isImageFile = React.useCallback((file: File) => file.type.startsWith("image/"), []);
-
-  const processFile = React.useCallback((file: File) => {
-    if (!isImageFile(file)) {
-      console.log("Only image files are allowed");
-      return;
+  const processFile = React.useCallback(async (original: File) => {
+    const pick = ++pickRef.current;
+    setNotice(null);
+    setFiles([]);
+    setFilePreviews({});
+    setPreparing(true);
+    try {
+      const file = await shrinkImage(original);
+      if (pick !== pickRef.current) return;
+      setFiles([file]);
+      const reader = new FileReader();
+      reader.onload = (e) => setFilePreviews({ [file.name]: e.target?.result as string });
+      reader.readAsDataURL(file);
+    } catch (error) {
+      if (pick === pickRef.current) setNotice((error as Error).message);
     }
-    if (file.size > 10 * 1024 * 1024) {
-      console.log("File too large (max 10MB)");
-      return;
-    }
-    setFiles([file]);
-    const reader = new FileReader();
-    reader.onload = (e) => setFilePreviews({ [file.name]: e.target?.result as string });
-    reader.readAsDataURL(file);
-  }, [isImageFile]);
+    if (pick === pickRef.current) setPreparing(false);
+  }, []);
 
   const handleDragOver = React.useCallback((e: React.DragEvent) => {
     e.preventDefault();
@@ -539,10 +571,9 @@ export const PromptInputBox = React.forwardRef((props: PromptInputBoxProps, ref:
   const handleDrop = React.useCallback((e: React.DragEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    const files = Array.from(e.dataTransfer.files);
-    const imageFiles = files.filter((file) => isImageFile(file));
-    if (imageFiles.length > 0) processFile(imageFiles[0]);
-  }, [isImageFile, processFile]);
+    const file = e.dataTransfer.files[0];
+    if (file) processFile(file);
+  }, [processFile]);
 
   const handleRemoveFile = (index: number) => {
     const fileToRemove = files[index];
@@ -574,7 +605,10 @@ export const PromptInputBox = React.forwardRef((props: PromptInputBoxProps, ref:
   }, [handlePaste]);
 
   const handleSubmit = () => {
+    // One request at a time. What was typed or attached stays in the box.
+    if (preparing || isLoading) return;
     if (input.trim() || files.length > 0) {
+      setNotice(null);
       onSend(input, files);
       setInput("");
       setFiles([]);
@@ -584,15 +618,20 @@ export const PromptInputBox = React.forwardRef((props: PromptInputBoxProps, ref:
 
   const handleStartRecording = () => {
     console.log("Started recording");
+    setNotice(null);
   };
 
   const handleStopRecording = (duration: number, audioBlob?: Blob) => {
     console.log(`Stopped recording after ${duration} seconds`);
     setIsRecording(false);
+    if (duration >= MAX_RECORDING_SECONDS) {
+      setNotice(`Stopped at ${MAX_RECORDING_SECONDS} seconds, the longest a voice note can be. Sending what you said.`);
+    }
     
     if (audioBlob && duration > 0) {
       // Create a File object from the Blob
-      const audioFile = new File([audioBlob], `voice_message_${Date.now()}.webm`, { type: 'audio/webm' });
+      const extension = audioBlob.type.split("/")[1] || "webm";
+      const audioFile = new File([audioBlob], `voice_message_${Date.now()}.${extension}`, { type: audioBlob.type });
       onSend(`[Voice message - ${duration} seconds]`, [audioFile]);
     } else {
         // Fallback if recording failed or was too short
@@ -602,7 +641,7 @@ export const PromptInputBox = React.forwardRef((props: PromptInputBoxProps, ref:
     }
   };
 
-  const hasContent = input.trim() !== "" || files.length > 0;
+  const hasContent = input.trim() !== "" || files.length > 0 || preparing;
 
   return (
     <>
@@ -622,6 +661,16 @@ export const PromptInputBox = React.forwardRef((props: PromptInputBoxProps, ref:
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
       >
+        {notice && !isRecording && (
+          <p role="status" className="px-3 py-1 text-sm text-mustard animate-in fade-in motion-reduce:animate-none">
+            {notice}
+          </p>
+        )}
+
+        {preparing && !isRecording && (
+          <div role="status" aria-label="Preparing photo" className="mb-1 size-16 rounded-xl bg-cream/10 animate-pulse motion-reduce:animate-none" />
+        )}
+
         {files.length > 0 && !isRecording && (
           <div className="flex flex-wrap gap-2 p-0 pb-1 transition-all duration-300">
             {files.map((file, index) => (
@@ -726,7 +775,7 @@ export const PromptInputBox = React.forwardRef((props: PromptInputBoxProps, ref:
                 else if (hasContent) handleSubmit();
                 else setIsRecording(true);
               }}
-              disabled={isLoading && !hasContent}
+              disabled={!isRecording && (preparing || isLoading)}
             >
               {isLoading ? (
                 <Square className="h-4 w-4 fill-current animate-pulse" />

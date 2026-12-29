@@ -4,10 +4,6 @@ FastAPI Application Entry Point
 Launches the multi-modal financial extraction API server.
 
 Endpoints:
-    POST /api/v1/extract/text   — Extract from plain text (legacy/direct)
-    POST /api/v1/extract/audio  — Extract from voice note (legacy/direct)
-    POST /api/v1/extract/image  — Extract from receipt image (legacy/direct)
-
     POST /api/v1/web/extract/text  — Clerk-auth text (synchronous, <1s)
     POST /api/v1/web/extract/audio — Clerk-auth audio (synchronous, ~3-5s)
     POST /api/v1/web/extract/image — Clerk-auth image (synchronous, ~5-7s)
@@ -31,8 +27,6 @@ _load_env_file()
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.staticfiles import StaticFiles
-from api.routes import router
 from api.controllers.ledger_controller import router as ledger_router
 from api.controllers.web_controller import router as web_router
 from api.controllers.extraction_controller import router as extraction_router
@@ -63,7 +57,6 @@ app.add_middleware(
 )
 
 # ─── Register Routes ────────────────────────────────────────────────────
-app.include_router(router)
 app.include_router(ledger_router)
 app.include_router(web_router)
 app.include_router(extraction_router)
@@ -95,13 +88,6 @@ async def health_check():
     """Simple health check endpoint."""
     return {"status": "healthy", "service": "fold-extraction-api"}
 
-
-# ─── Static Files (Vanilla Frontend) ────────────────────────────────────
-# SRC_DIR is .../Apna-College/src
-# Project root is os.path.dirname(SRC_DIR)
-STATIC_DIR = os.path.join(os.path.dirname(SRC_DIR), "static")
-os.makedirs(STATIC_DIR, exist_ok=True)
-app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="static")
 
 # ─── Direct Launch ──────────────────────────────────────────────────────
 if __name__ == "__main__":

@@ -25,13 +25,13 @@ _logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/web/import", tags=["web-import"])
 
-MAX_BYTES = 10 * 1024 * 1024
+MAX_BYTES = 4 * 1024 * 1024
 _BODY_LIMIT = MAX_BYTES + 64 * 1024  # the file plus the multipart wrapping
-_TOO_BIG = "This PDF is larger than 10 MB."
+_TOO_BIG = "This PDF is larger than 4 MB."
 _NOT_PDF = "Upload a PDF file."
 _NO_ROWS = "No transactions found in this PDF."
 _INCOME_CATEGORY = "income"  # what ledger_service.post_income stores
-_FALLBACK_CATEGORY = "shopping"  # nlp.inference.FALLBACK_CATEGORY, which needs torch to import
+_FALLBACK_CATEGORY = "shopping"  # nlp.inference.FALLBACK_CATEGORY
 
 
 def _categorize(descriptions: list[str]) -> list[str]:
@@ -39,20 +39,9 @@ def _categorize(descriptions: list[str]) -> list[str]:
     if not descriptions:
         return []
     try:
-        from api.controllers.extraction_controller import get_nlp
-        import torch
+        from nlp.inference import get_extractor
 
-        nlp = get_nlp()
-        labels = nlp.v3_label_maps.get("category", {})
-        found = []
-        for i in range(0, len(descriptions), 32):
-            inputs = nlp.tokenizer(
-                descriptions[i:i + 32],
-                return_tensors="pt", truncation=True, max_length=128, padding=True,
-            )
-            with torch.no_grad():
-                best = nlp.model(**inputs)["logits_cat"].argmax(dim=1).tolist()
-            found += [labels.get(str(label), _FALLBACK_CATEGORY) for label in best]
+        found = get_extractor().categorize(descriptions)
         return [c if c in CATEGORIES else _FALLBACK_CATEGORY for c in found]
     except Exception as exc:
         _logger.warning("Category model unavailable (%s)", type(exc).__name__)

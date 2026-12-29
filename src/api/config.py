@@ -25,9 +25,8 @@ def _load_env_file() -> None:
 @dataclass(frozen=True)
 class Settings:
     database_url: str
-    roboflow_api_key: str
-    roboflow_upi_model_id: str
     groq_api_key: str
+    groq_vision_model: str
     sarvam_api_key: str
     max_transaction_inr: float = 10_000_000.0  # ₹1 crore
 
@@ -36,11 +35,8 @@ def get_settings() -> Settings:
     _load_env_file()
 
     database_url = os.getenv("DATABASE_URL")
-    roboflow_api_key = os.getenv("ROBOFLOW_API_KEY", "")
-    roboflow_upi_model_id = os.getenv(
-        "ROBOFLOW_UPI_MODEL_ID", "document-classification/upi/1"
-    )
     groq_api_key = os.getenv("GROQ_API_KEY", "")
+    groq_vision_model = os.getenv("GROQ_VISION_MODEL") or "qwen/qwen3.8-27b"
     sarvam_api_key = os.getenv("SARVAM_API_KEY", "")
     max_transaction_inr = float(os.getenv("MAX_TRANSACTION_INR", "1000000"))
 
@@ -53,9 +49,8 @@ def get_settings() -> Settings:
 
     return Settings(
         database_url=database_url,
-        roboflow_api_key=roboflow_api_key,
-        roboflow_upi_model_id=roboflow_upi_model_id,
         groq_api_key=groq_api_key,
+        groq_vision_model=groq_vision_model,
         sarvam_api_key=sarvam_api_key,
         max_transaction_inr=max_transaction_inr,
     )

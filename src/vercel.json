@@ -1,0 +1,9 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "functions": {
+    "index.py": {
+      "maxDuration": 60,
+      "excludeFiles": "{tests/**,nlp/legacy/**,nlp/*.csv,nlp/*.ipynb,nlp/export_onnx.py,nlp/my_finetuned_distilbert_v3/model.safetensors,nlp/my_finetuned_distilbert_v3/heads.pt,venv/**,**/__pycache__/**}"
+    }
+  }
+}

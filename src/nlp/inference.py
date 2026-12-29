@@ -12,23 +12,26 @@ Architecture:
 
 Models Used:
     - DistilBERT (Sequence Classification): Predicts category, payment
-      method, and bank account from the full sentence.
+      method, and bank account from the full sentence. Runs from model.onnx
+      (written by export_onnx.py) on ONNX Runtime.
     - spaCy NER (Token Classification): Identifies the AMOUNT entity
       in the text by tagging individual words.
 
 Dependencies:
-    - transformers  (HuggingFace)
-    - torch
-    - spacy
+    - onnxruntime
+    - tokenizers
+    - numpy
+    - spacy  (imported when the extractor is built)
 """
 
 import json
 import os
-import torch
-import torch.nn as nn
-import spacy
-from transformers import AutoTokenizer, AutoModel
+import re
+import threading
 
+import numpy as np
+import onnxruntime as ort
+from tokenizers import Tokenizer
 
 
 # ─── Constants ───────────────────────────────────────────────────────────
@@ -78,41 +81,27 @@ UPI_PROVIDER_MAP: dict[str, str] = {
     "niyo": "niyo",
 }
 
+# Provider and bank names that are also ordinary words. These patterns skip the
+# ordinary uses ("wi fi", "street cred", "a slice of pizza"); they never match
+# next to a hyphen either ("wi-fi", "sci-fi").
+_ORDINARY_WORDS = {
+    "fi": r"(?<!\bwi )(?<!\bsci )fi",
+    "cred": r"(?<!\bstreet )cred",
+    "slice": (
+        r"(?<!\ba )(?<!\bone )(?<!\bek )(?<!\bdo )(?<!\bper )(?<!\bpizza )(?<!\bcake )"
+        r"(?<!\bpizza ka )(?<!\bcake ka )slice(?!\s+(?:of|pizza|cake)\b)"
+    ),
+}
 
-# ═══════════════════════════════════════════════════════════════════════
-# Multi-Head DistilBERT Model (Sequence Classification)
-# ═══════════════════════════════════════════════════════════════════════
 
-class _MultiHeadDistilBERT(nn.Module):
-    """
-    DistilBERT encoder with three classification heads.
-
-    The shared encoder processes the sentence once, then three separate
-    linear layers predict category, payment method, and bank account.
-    This is efficient because one forward pass gives us three answers.
-    """
-
-    def __init__(self, encoder, num_cat: int, num_method: int, num_bank: int):
-        super().__init__()
-        self.encoder = encoder
-        hidden = encoder.config.hidden_size
-        self.head_cat = nn.Linear(hidden, num_cat)
-        self.head_method = nn.Linear(hidden, num_method)
-        self.head_bank = nn.Linear(hidden, num_bank)
-
-    def forward(self, input_ids=None, attention_mask=None, **kwargs):
-        # Get the encoder's output for all tokens
-        outputs = self.encoder(input_ids=input_ids, attention_mask=attention_mask)
-
-        # Use the [CLS] token's representation (first token) as the sentence embedding
-        cls_output = outputs.last_hidden_state[:, 0]
-
-        # Each head produces logits (raw scores) for its classification task
-        return {
-            "logits_cat": self.head_cat(cls_output),
-            "logits_method": self.head_method(cls_output),
-            "logits_bank": self.head_bank(cls_output),
-        }
+def _mentions(keyword: str, text: str) -> bool:
+    """Whole-word, case-insensitive search: "fi" is not in "office"."""
+    if keyword in _ORDINARY_WORDS:
+        pattern = rf"(?<![\w-]){_ORDINARY_WORDS[keyword]}(?![\w-])"
+    else:
+        words = r"\s+".join(map(re.escape, keyword.split()))
+        pattern = rf"\b{words}\b"
+    return re.search(pattern, text, re.IGNORECASE) is not None
 
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -133,38 +122,37 @@ class TransactionExtractor:
         """Load all models and data into memory."""
 
         # ── Load DistilBERT multi-head model ──
-        self.v3_label_maps: dict = {}
-        heads_path = os.path.join(MODEL_V3_DIR, "heads.pt")
+        onnx_path = os.path.join(MODEL_V3_DIR, "model.onnx")
         maps_path = os.path.join(MODEL_V3_DIR, "label_maps_v3.json")
 
-        if os.path.isdir(MODEL_V3_DIR) and os.path.isfile(heads_path) and os.path.isfile(maps_path):
-            print("[NLP] Loading multi-head DistilBERT model...")
-            self.tokenizer = AutoTokenizer.from_pretrained(MODEL_V3_DIR)
-            encoder = AutoModel.from_pretrained(MODEL_V3_DIR)
-
-            with open(maps_path, "r", encoding="utf-8") as f:
-                self.v3_label_maps = json.load(f)
-
-            head_state = torch.load(heads_path, map_location="cpu", weights_only=True)
-            self.model = _MultiHeadDistilBERT(
-                encoder,
-                num_cat=head_state["num_cat"],
-                num_method=head_state["num_method"],
-                num_bank=head_state["num_bank"],
-            )
-            self.model.head_cat.load_state_dict(head_state["head_cat"])
-            self.model.head_method.load_state_dict(head_state["head_method"])
-            self.model.head_bank.load_state_dict(head_state["head_bank"])
-            self.model.eval()
-            print("[NLP] DistilBERT model loaded successfully.")
-        else:
+        if not (os.path.isfile(onnx_path) and os.path.isfile(maps_path)):
             raise FileNotFoundError(
                 f"DistilBERT model not found at {MODEL_V3_DIR}. "
-                "Please train it first using model_v3.ipynb."
+                "Train it with model_v3.ipynb, then run export_onnx.py."
             )
+
+        print("[NLP] Loading multi-head DistilBERT model...")
+        self.tokenizer = Tokenizer.from_file(os.path.join(MODEL_V3_DIR, "tokenizer.json"))
+        self.tokenizer.enable_truncation(max_length=128)
+        self.tokenizer.enable_padding(pad_id=0, pad_token="[PAD]")
+
+        with open(maps_path, "r", encoding="utf-8") as f:
+            self.v3_label_maps: dict = json.load(f)
+
+        options = ort.SessionOptions()
+        # Sized for a 1-2 CPU host. Idle threads must not spin on a shared CPU.
+        options.intra_op_num_threads = min(2, os.cpu_count() or 1)
+        options.inter_op_num_threads = 1
+        options.add_session_config_entry("session.intra_op.allow_spinning", "0")
+        self.session = ort.InferenceSession(
+            onnx_path, sess_options=options, providers=["CPUExecutionProvider"]
+        )
+        print("[NLP] DistilBERT model loaded successfully.")
 
         # ── Load spaCy NER model for amount extraction ──
         if os.path.isdir(NER_MODEL_DIR):
+            import spacy  # slow to import, so not at module level
+
             print("[NLP] Loading spaCy NER model for amount extraction...")
             self.ner_model = spacy.load(NER_MODEL_DIR)
             print("[NLP] NER model loaded successfully.")
@@ -177,6 +165,29 @@ class TransactionExtractor:
 
     # ─── DistilBERT Prediction (Category + Payment + Bank) ───────────
 
+    def _run(self, texts: list[str], outputs: list[str]) -> list[np.ndarray]:
+        """Tokenize the texts as one padded batch and return the asked-for logits."""
+        encoded = self.tokenizer.encode_batch(texts)
+        return self.session.run(outputs, {
+            "input_ids": np.array([e.ids for e in encoded], dtype=np.int64),
+            "attention_mask": np.array([e.attention_mask for e in encoded], dtype=np.int64),
+        })
+
+    def _label(self, head: str, class_id: int, default: str) -> str:
+        return self.v3_label_maps.get(head, {}).get(str(class_id), default)
+
+    def _category(self, class_id: int) -> str:
+        category = self._label("category", class_id, FALLBACK_CATEGORY)
+        return category if category in VALID_CATEGORIES else FALLBACK_CATEGORY
+
+    def categorize(self, texts: list[str]) -> list[str]:
+        """Category head only, in batches of 32 (statement import)."""
+        found = []
+        for i in range(0, len(texts), 32):
+            logits = self._run(texts[i:i + 32], ["logits_cat"])[0]
+            found += [self._category(c) for c in logits.argmax(axis=1).tolist()]
+        return found
+
     def _predict_all(self, text: str) -> dict:
         """
         Run the multi-head DistilBERT model to get:
@@ -184,33 +195,15 @@ class TransactionExtractor:
         - payment_method (e.g., "upi", "card", "cash")
         - bank_account (e.g., "hdfc", "sbi")
         """
-        # Tokenize the input text
-        inputs = self.tokenizer(
-            text, return_tensors="pt", truncation=True, max_length=128, padding=True
-        )
-
-        # Run the model (no gradient computation needed for inference)
-        with torch.no_grad():
-            out = self.model(**inputs)
-
-        # Get the label maps for each head
-        cat_map = self.v3_label_maps.get("category", {})
-        method_map = self.v3_label_maps.get("payment_method", {})
-        bank_map = self.v3_label_maps.get("bank_account", {})
+        logits = self._run([text], ["logits_cat", "logits_method", "logits_bank"])
 
         # Pick the class with the highest score (argmax)
-        cat_id = out["logits_cat"].argmax(dim=1).item()
-        method_id = out["logits_method"].argmax(dim=1).item()
-        bank_id = out["logits_bank"].argmax(dim=1).item()
+        cat_id, method_id, bank_id = (int(x[0].argmax()) for x in logits)
 
         # Convert numeric IDs back to human-readable labels
-        category = cat_map.get(str(cat_id), FALLBACK_CATEGORY)
-        method = method_map.get(str(method_id), "unknown")
-        bank = bank_map.get(str(bank_id), "unknown")
-
-        # Validate the category
-        if category not in VALID_CATEGORIES:
-            category = FALLBACK_CATEGORY
+        category = self._category(cat_id)
+        method = self._label("payment_method", method_id, "unknown")
+        bank = self._label("bank_account", bank_id, "unknown")
 
         # Treat "unknown" as None (meaning the model couldn't determine it)
         if method == "unknown":
@@ -263,9 +256,8 @@ class TransactionExtractor:
         If a UPI app name is found in text, return the canonical provider
         slug (gpay, phonepe, paytm, …). Returns None when no app is mentioned.
         """
-        lower = text.lower()
         for keyword, provider in UPI_PROVIDER_MAP.items():
-            if keyword in lower:
+            if _mentions(keyword, text):
                 return provider
         return None
 
@@ -291,11 +283,10 @@ class TransactionExtractor:
         payment_provider = self._extract_payment_provider(text)
 
         # Step 4: Fallback — scan text for bank names the model might have missed
-        lower = text.lower()
         bank_account = predictions["bank_account"]
         if not bank_account:
             for bank in INDIAN_BANKS:
-                if bank in lower:
+                if _mentions(bank, text):
                     bank_account = bank
                     break
 
@@ -312,6 +303,23 @@ class TransactionExtractor:
             "payment_provider": payment_provider,
             "bank_account": bank_account,
         }
+
+
+# ═══════════════════════════════════════════════════════════════════════
+# Shared instance
+# ═══════════════════════════════════════════════════════════════════════
+
+_extractor: TransactionExtractor | None = None
+_extractor_lock = threading.Lock()
+
+
+def get_extractor() -> TransactionExtractor:
+    """The one extractor of this process, built on first use."""
+    global _extractor
+    with _extractor_lock:
+        if _extractor is None:
+            _extractor = TransactionExtractor()
+        return _extractor
 
 
 # ═══════════════════════════════════════════════════════════════════════

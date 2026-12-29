@@ -1,13 +1,10 @@
 FROM python:3.11-slim
 
-# Install system dependencies needed for OpenCV, PaddleOCR, and local packages
+# Install system dependencies needed to build local packages
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
     curl \
     git \
-    libgl1 \
-    libglib2.0-0 \
-    libgomp1 \
     && rm -rf /var/lib/apt/lists/*
 
 # Set working directory
@@ -28,8 +25,6 @@ WORKDIR $HOME/app
 # Copy the application code
 COPY --chown=user . $HOME/app
 
-# Create static directory if not exists
-RUN mkdir -p $HOME/app/static
 
 # Expose port (Hugging Face Spaces expects 7860)
 EXPOSE 7860

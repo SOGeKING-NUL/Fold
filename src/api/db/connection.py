@@ -20,6 +20,7 @@ def _get_cached_settings():
 
 # The database suspends when idle and drops its connections, so one that has sat
 # longer than this is tested before use. Testing every time costs a round trip.
+# Wall clock on purpose: a monotonic one can stop while the host is paused.
 _IDLE_CHECK_SECONDS = 60
 
 _pool: ConnectionPool | None = None
@@ -27,11 +28,11 @@ _pool_lock = threading.Lock()
 
 
 def _mark_used(conn) -> None:
-    conn._idle_since = time.monotonic()
+    conn._idle_since = time.time()
 
 
 def _check_if_idle(conn) -> None:
-    if time.monotonic() - conn._idle_since <= _IDLE_CHECK_SECONDS:
+    if time.time() - conn._idle_since <= _IDLE_CHECK_SECONDS:
         return
     try:
         ConnectionPool.check_connection(conn)

@@ -17,7 +17,7 @@
 ## ⚡ Project at a Glance (For Recruiters)
 
 Fold is a production-grade, multi-modal financial extraction platform that simplifies personal expense management. This project showcases:
-- **Advanced AI/ML Pipeline**: Integrates local Speech-to-Text (OpenAI Whisper), computer vision and text parsing (PaddleOCR + logo detection), and a custom-trained DistilBERT NLP classifier with 3 classification heads.
+- **Advanced AI/ML Pipeline**: Integrates hosted Speech-to-Text (Whisper on Groq, or Sarvam), a hosted vision model that reads receipts and payment screenshots, and a custom-trained DistilBERT NLP classifier with 3 classification heads.
 - **Accounting Engine**: Implements a professional double-entry ledger database schema ensuring transaction integrity, balance protection, and clean audit logs.
 - **Hinglish & UPI Ecosystem Specialization**: Custom-trained to understand code-mixed Hinglish voice/text and resolve payment profiles (e.g. debiting HDFC Bank when GPay is mentioned).
 - **Production-Ready & Cloud-Native**: Dockerized with a security-hardened, non-root runner user configuration and automated deploy workflow using **GitHub Actions OIDC** to **Hugging Face Spaces**.
@@ -31,7 +31,7 @@ Fold uses a sophisticated multi-stage pipeline to extract financial data from an
 
 **Processing Flow:**
 1. **Input Layer:** Text, voice notes, or images (receipts/UPI screenshots)
-2. **Extraction Pipeline:** Modality-specific processing (STT for audio, OCR for images)
+2. **Extraction Pipeline:** Modality-specific processing (speech-to-text for audio, a vision model for images)
 3. **NLP Classification:** Custom-trained DistilBERT model predicts category, payment method, and bank account
 4. **Ledger System:** Professional double-entry accounting with balance validation
 5. **Response:** Instant confirmation with transaction details
@@ -49,7 +49,7 @@ Fold accepts expenses in **any format** you prefer—no forms, no dropdowns, jus
 ![Text Input Demo](assests/text.gif)
 
 **🎤 Voice Input:**
-Record voice notes in Hindi, English, or Hinglish. Fold uses OpenAI Whisper to transcribe and automatically extracts transaction details.
+Record voice notes in Hindi, English, or Hinglish. Fold transcribes them with Whisper on Groq (or Sarvam, if configured) and automatically extracts transaction details.
 
 ![Voice Input Demo](assests/audio.gif)
 
@@ -58,7 +58,7 @@ Record voice notes in Hindi, English, or Hinglish. Fold uses OpenAI Whisper to t
 - Physical receipts and bills
 - Bank statements
 
-Fold automatically detects payment provider logos, extracts amounts, merchants, and payment methods using computer vision + OCR.
+A vision model reads the payment app, amount, payment method and bank from the image.
 
 ![Image Input Demo](assests/image.gif)
 
@@ -231,7 +231,7 @@ Response: "Saved food expense of ₹450. Paid from: HDFC Bank (via GPay). Journa
 ```
 User Input: Voice note "bees rupay ka chai piya"
     ↓
-Whisper STT (Speech-to-Text)
+Speech-to-Text (Whisper on Groq, or Sarvam)
     ↓ Transcript: "bees rupay ka chai piya"
     ↓
 NLP Extraction (DistilBERT)
@@ -249,43 +249,20 @@ Response: "Recorded ₹20.00 — chai. Category: food. Paid from: Cash Wallet."
 
 ### Image Processing (~5-7 seconds)
 ```
-User Input: UPI screenshot or receipt photo
+User Input: UPI screenshot or receipt photo (JPEG, PNG or WEBP, up to 4 MB)
     ↓
-Stage 1: UPI Logo Detection (Roboflow) ~500ms
-    └── Detects: GPay logo → Provider: gpay
+Stage 1: Vision Model (Groq)
+    ├── Extracts: amount, payment method, payment app, bank, description
+    └── Returns the main lines of visible text
     ↓
-Stage 2: OCR Text Extraction (PaddleOCR) ~2-3s
-    ├── Extracts all text lines
-    ├── Spatial sorting
-    ├── Keyword scanning (Total, Amount, ₹)
-    └── Heuristic parsing (amount, payment method, last4)
-    ↓
-Stage 3: LLM Structuring (Ollama, optional) ~1-2s
-    ├── Converts raw OCR to structured JSON
-    ├── Handles typos and OCR noise
-    └── Extracts: amount, merchant, payment details
-    ↓
-Stage 4: NLP Classification (DistilBERT) ~500ms
+Stage 2: NLP Classification (DistilBERT)
     ├── Category prediction (10 classes)
-    ├── Payment method validation
-    └── Bank account prediction
-    ↓
-Stage 5: Result Merging <100ms
-    ├── Amount: Ollama → OCR → NLP (priority)
-    ├── Payment Provider: UPI detection → Ollama → OCR
-    ├── Category: NLP (most accurate)
-    └── Bank: Ollama → NLP
+    └── Payment method, if the vision model found none
     ↓
 Ledger Posting
     ↓
 Response: Full transaction details with extracted data
 ```
-
-**Why This Complex Pipeline?**
-- **UPI screenshots:** Clean, structured → Ollama excels
-- **Physical receipts:** Noisy, varied layouts → OCR heuristics catch edge cases
-- **Robustness:** Multiple extraction methods provide fallbacks
-- **Accuracy:** Each stage specializes in what it does best
 
 ---
 
@@ -298,12 +275,10 @@ Response: Full transaction details with extracted data
 - **Server:** Uvicorn (ASGI server)
 
 ### Machine Learning
-- **NLP Model:** DistilBERT (HuggingFace Transformers)
-- **Framework:** PyTorch
-- **OCR:** PaddleOCR 2.10
-- **STT:** OpenAI Whisper (local "small" model)
-- **Computer Vision:** Roboflow Inference API
-- **LLM:** Ollama (local, llama3.2:3b model)
+- **NLP Model:** Fine-tuned DistilBERT for classification, spaCy NER for amounts
+- **Inference:** ONNX Runtime
+- **Receipt and screenshot reading:** Vision model on Groq (`qwen/qwen3.8-27b` by default, set with `GROQ_VISION_MODEL`)
+- **STT:** Whisper large v3 turbo on Groq, or Sarvam when `SARVAM_API_KEY` is set
 
 ### Frontend
 - **Framework:** Next.js 16 (React 19)
@@ -344,7 +319,6 @@ Communicate naturally in mixed Hindi-English. No need to translate—speak/type 
 - **Indian Payment Ecosystem:** Built specifically for UPI, Indian banks, and payment apps
 - **Smart Account Resolution:** Automatically figures out which account to charge
 - **Professional Accounting:** Double-entry ledger system with balance validation
-- **Privacy-Focused:** All ML models run locally, no data sent to cloud AI services
 - **Zero Learning Curve:** Natural language input, no forms or categories to remember
 - **Continuous Learning:** Gets smarter from user corrections
 - **Real-Time Processing:** Synchronous pipeline with instant feedback (<7s for images)
