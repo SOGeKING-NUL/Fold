@@ -6,6 +6,7 @@ import Link from "next/link";
 import { MotionConfig } from "framer-motion";
 import { TriangleAlert } from "lucide-react";
 import BalanceCards from "@/components/BalanceCards";
+import { Emote } from "@/components/art/Emote";
 import { Receipt } from "@/components/landing/Receipt";
 import { CATEGORIES, type DashboardData, type Period } from "@/lib/api";
 import BiggestSpends from "./BiggestSpends";
@@ -33,7 +34,7 @@ function LimitAlerts({ budgets }: { budgets: DashboardData["budgets"] }) {
   return (
     <a
       href="#where"
-      className={`flex items-start gap-2.5 rounded-xl border px-4 py-2.5 text-sm font-semibold hover:underline ${
+      className={`flex items-start gap-2.5 rounded-xl border bg-night px-4 py-2.5 text-sm font-semibold hover:underline ${
         over ? "border-tomato-lift text-tomato-lift" : "border-mustard text-mustard"
       }`}
     >
@@ -81,9 +82,12 @@ export default function ReportsView({ data, period, busy, onPeriod, onLimit }: P
     <MotionConfig reducedMotion="user">
       <div className="space-y-8">
         <header className="flex flex-wrap items-end justify-between gap-4">
-          <div>
-            <h1 className="display text-4xl">Reports</h1>
-            <p className="mt-1 text-cream-soft">{data.period_label}</p>
+          <div className="flex items-center gap-4">
+            <Emote name="coin" className="emote-pop size-16" />
+            <div>
+              <h1 className="display text-4xl">Reports</h1>
+              <p className="mt-1 text-cream-soft">{data.period_label}</p>
+            </div>
           </div>
           {!empty && <Segmented label="Period" options={PERIODS} value={period} onChange={onPeriod} />}
         </header>

@@ -36,29 +36,6 @@ export function formatDateTime(iso: string): string {
   });
 }
 
-// Categorical set for the night surface, checked with the dataviz validator
-// (dark, #1a2446, in this order). Always shown next to a name.
-const COLORS: Record<string, string> = {
-  food: "#c98500",
-  travel: "#d95589",
-  shopping: "#3987e5",
-  entertainment: "#1fa06a",
-  healthcare: "#8b7cf0",
-  education: "#7f9e2c",
-  utilities: "#2a9fb0",
-  emi: "#d8574a",
-  investment: "#b668c9",
-  friends: "#d9632f",
-  // transaction types, for rows that have no category
-  expense: "#d8574a",
-  income: "#1fa06a",
-  transfer: "#3987e5",
-};
-
-export function categoryColor(key: string | null | undefined): string {
-  return COLORS[key?.toLowerCase().trim() ?? ""] ?? "#8b90a8";
-}
-
 export function capitalize(s: string): string {
   if (!s) return s;
   return s.charAt(0).toUpperCase() + s.slice(1).replace(/_/g, " ");

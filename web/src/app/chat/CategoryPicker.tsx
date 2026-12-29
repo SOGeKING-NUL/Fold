@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useAuth } from "@clerk/nextjs";
 import { AnimatePresence, MotionConfig, motion } from "framer-motion";
+import { Emote, categoryEmote } from "@/components/art/Emote";
 import { CATEGORIES, updateTransaction, type Budget } from "@/lib/api";
 
 export const categoryName = (key: string) =>
@@ -115,8 +116,9 @@ export function CategoryPicker({
                   aria-checked={key === category}
                   tabIndex={-1}
                   onClick={() => choose(key)}
-                  className="cursor-pointer rounded-xl px-3 py-2 text-left font-semibold transition-colors hover:bg-ink/10 focus:bg-ink/10 aria-checked:bg-ink aria-checked:text-cream"
+                  className="flex cursor-pointer items-center gap-2 rounded-xl px-2 py-1.5 text-left font-semibold transition-colors hover:bg-ink/10 focus:bg-ink/10 aria-checked:bg-ink aria-checked:text-cream"
                 >
+                  <Emote name={categoryEmote(key)} className="size-7" />
                   {categoryName(key)}
                 </button>
               ))}

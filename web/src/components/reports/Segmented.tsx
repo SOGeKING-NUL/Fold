@@ -16,7 +16,7 @@ export default function Segmented<T extends string>({ label, options, value, onC
   const at = options.findIndex(([v]) => v === value);
 
   return (
-    <div role="group" aria-label={label} className="w-fit rounded-full border border-night-line p-1">
+    <div role="group" aria-label={label} className="w-fit rounded-full border border-night-line bg-night p-1">
       <div className="relative grid auto-cols-fr grid-flow-col">
         <span
           aria-hidden

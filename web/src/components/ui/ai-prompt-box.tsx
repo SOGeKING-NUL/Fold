@@ -412,7 +412,7 @@ const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(
           <div
             ref={ref}
             className={cn(
-              "rounded-3xl border border-night-line bg-night-raised p-2 shadow-lg transition-colors duration-300 focus-within:border-cream/50",
+              "rounded-3xl border border-night-line bg-night-raised p-2 shadow-lg sm:p-3 transition-colors duration-300 focus-within:border-cream/50",
               isLoading && "border-mustard/70",
               className
             )}

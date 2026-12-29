@@ -15,6 +15,7 @@ import {
   type TransactionFilters,
   type TransactionPatch,
 } from "@/lib/api";
+import { Emote } from "@/components/art/Emote";
 import BalanceCards from "@/components/BalanceCards";
 import TransactionTable from "@/components/TransactionTable";
 import Filters from "./Filters";
@@ -163,9 +164,12 @@ export default function TransactionsView({ getToken }: { getToken: () => Promise
 
   return (
     <MotionConfig reducedMotion="user">
-      <main className="mx-auto w-full max-w-5xl space-y-6 px-4 pb-32 pt-24 sm:px-6">
+      <main className="mx-auto w-full max-w-5xl space-y-6 px-4 pb-36 pt-24 sm:px-6">
         <div className="flex flex-wrap items-end justify-between gap-4">
-          <h1 className="display text-4xl sm:text-5xl">Transactions</h1>
+          <div className="flex items-center gap-4">
+            <Emote name="ticket" className="emote-pop size-16" />
+            <h1 className="display text-4xl sm:text-5xl">Transactions</h1>
+          </div>
           <div className="flex w-full flex-wrap gap-2 sm:w-auto">
             <button type="button" onClick={exportCsv} disabled={exporting === "busy" || !total} className={`${SECONDARY} min-w-36 flex-auto sm:flex-none`}>
               {exporting === "done" ? <Check aria-hidden className="size-4" /> : <Download aria-hidden className="size-4" />}
@@ -186,7 +190,7 @@ export default function TransactionsView({ getToken }: { getToken: () => Promise
 
         <Filters filters={filters} onChange={setFilters} />
 
-        <div id="ledger" tabIndex={-1} aria-busy={busy} className="outline-none">
+        <div id="ledger" tabIndex={-1} aria-busy={busy} className="rounded-2xl border border-night-line bg-night px-2 py-5 outline-none sm:px-5">
           {failed?.key === key ? (
             <div role="alert" className="space-y-3 py-10 text-center">
               <p>Could not load your transactions. {failed.text}</p>
@@ -215,6 +219,7 @@ export default function TransactionsView({ getToken }: { getToken: () => Promise
                 />
               ) : (
                 <div className="space-y-4 py-14 text-center">
+                  <Emote name={filtered ? "ticket" : "chai"} className="mx-auto size-24" />
                   <p className="text-xl font-semibold">
                     {filtered ? "Nothing matches these filters." : "Nothing on the roll yet."}
                   </p>

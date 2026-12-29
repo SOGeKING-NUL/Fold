@@ -1,5 +1,6 @@
 "use client";
 
+import { Emote, accountEmote } from "@/components/art/Emote";
 import { Account } from "@/lib/api";
 import { formatINR } from "@/lib/format";
 
@@ -16,7 +17,10 @@ export default function BalanceCards({ accounts }: Props) {
       <ul className="grid grid-cols-[repeat(auto-fill,minmax(9.5rem,1fr))] gap-3">
         {accounts.map((a) => (
           <li key={a.id} className="min-w-0 rounded-xl border border-night-line bg-night-raised px-4 py-3">
-            <p className="truncate text-sm text-cream-soft">{a.name}</p>
+            <div className="flex items-center justify-between gap-2">
+              <p className="truncate text-sm text-cream-soft">{a.name}</p>
+              <Emote name={accountEmote(a.account_type)} className="size-8" />
+            </div>
             <p className={`tnum text-xl font-bold ${a.balance < 0 ? "text-tomato-lift" : "text-cream"}`}>
               {formatINR(a.balance)}
             </p>

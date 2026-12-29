@@ -29,6 +29,10 @@
   --leaf-lift: #63d692;
   --peri-lift: #a79cff;
   --chai-kadak-lift: #e58d50;
+  /* The dusk behind the signed-in pages. Always mixed into night, never used flat. */
+  --sky-amber: #e0702e;
+  --sky-rose: #d4568c;
+  --sky-teal: #17808a;
 
   /* The landing page animates these two as you scroll; the navbar reads them. */
   --tone-bg: var(--night);
@@ -137,6 +141,64 @@
       scroll-behavior: smooth;
     }
   }
+}
+
+/* Registered as colours so the sky fades from one page's dusk to the next. */
+@property --sky-horizon {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #10172f;
+}
+@property --sky-glow {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #10172f;
+}
+
+@layer components {
+  .app-sky {
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    overflow: hidden;
+    pointer-events: none;
+    transition: --sky-horizon 700ms var(--ease-out), --sky-glow 700ms var(--ease-out);
+    background: linear-gradient(
+      180deg,
+      var(--night) 0%,
+      color-mix(in oklab, var(--night), var(--peri) 26%) 38%,
+      color-mix(in oklab, var(--night), var(--sky-glow) 40%) 76%,
+      color-mix(in oklab, var(--night), var(--sky-horizon) 42%) 100%
+    );
+  }
+
+  .app-sky-drift {
+    position: absolute;
+    inset: -20%;
+    background:
+      radial-gradient(38% 34% at 80% 30%, color-mix(in oklab, var(--sky-horizon) 24%, transparent), transparent),
+      radial-gradient(36% 42% at 20% 48%, color-mix(in oklab, var(--sky-glow) 34%, transparent), transparent);
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .app-sky-drift {
+      animation: sky-drift 36s ease-in-out infinite alternate;
+    }
+
+    .emote-pop {
+      animation: emote-pop 520ms var(--ease-squash) backwards;
+      animation-delay: calc(var(--i, 0) * 60ms);
+    }
+  }
+}
+
+@keyframes sky-drift {
+  from { transform: translate3d(-5%, -2%, 0); }
+  to { transform: translate3d(6%, 5%, 0); }
+}
+
+@keyframes emote-pop {
+  from { opacity: 0; transform: translateY(18px) scale(0.8); }
 }
 
 @layer utilities {

@@ -4,7 +4,8 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { ArrowDown, ArrowUp, OctagonAlert, TriangleAlert } from "lucide-react";
 import { CATEGORIES, type Budget, type CategoryRow, type DashboardData } from "@/lib/api";
-import { categoryColor, formatINR } from "@/lib/format";
+import { Emote, categoryEmote } from "@/components/art/Emote";
+import { formatINR } from "@/lib/format";
 import { AddLimit, type Adder, categoryName, LimitForm, Popover, usePopover } from "./LimitPopover";
 import { percentChange, PERIOD_WORDS } from "./math";
 
@@ -65,7 +66,7 @@ function Row({ row, budget, data, scale, onLimit, onRemove }: {
   return (
     <li className="group relative border-t border-night-line py-3.5 first:border-0">
       <div className="flex items-center gap-2.5">
-        <span aria-hidden className="size-3 shrink-0 rounded-[3px]" style={{ background: categoryColor(row.key) }} />
+        <Emote name={categoryEmote(row.key)} className="size-9" />
         <Link href={href} className="min-w-0 flex-1 truncate font-semibold after:absolute after:inset-0 group-hover:underline">
           {name}
           <span className="sr-only">, see transactions</span>

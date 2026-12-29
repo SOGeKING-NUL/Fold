@@ -1,13 +1,22 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, type CSSProperties } from "react";
 import Link from "next/link";
 import { useAuth } from "@clerk/nextjs";
 import { ChevronDown } from "lucide-react";
 import { PromptInputBox } from "@/components/ui/ai-prompt-box";
 import { OrbitalLoader } from "@/components/ui/OrbitalLoader";
+import { Emote, categoryEmote, type EmoteName } from "@/components/art/Emote";
 import { CategoryPicker, budgetLine, categoryName } from "./CategoryPicker";
 import type { Budget } from "@/lib/api";
+
+const LINEUP: [EmoteName, string][] = [
+  ["auto", "size-14 -rotate-6 sm:size-20"],
+  ["samosa", "size-14 rotate-3 sm:size-20"],
+  ["chai", "size-20 sm:size-28"],
+  ["ticket", "size-14 -rotate-3 sm:size-20"],
+  ["shoe", "size-14 rotate-6 sm:size-20"],
+];
 
 export default function ChatPage() {
   const { getToken, isLoaded, isSignedIn } = useAuth();
@@ -202,9 +211,16 @@ export default function ChatPage() {
 
   return (
     <div className="min-h-screen flex flex-col">
-      <main className="flex-1 px-4 py-16 mt-16">
-        <div className="w-full max-w-2xl mx-auto space-y-8">
-          <div className="text-center mb-12">
+      <main className="flex-1 px-4 pb-36 pt-8 mt-16 sm:pt-12">
+        <div className="w-full max-w-5xl mx-auto space-y-8">
+          <div className="text-center mb-10">
+            <div aria-hidden className="mb-5 flex items-end justify-center gap-1 sm:gap-3">
+              {LINEUP.map(([name, look], i) => (
+                <span key={name} className="emote-pop" style={{ "--i": i } as CSSProperties}>
+                  <Emote name={name} className={look} />
+                </span>
+              ))}
+            </div>
             <h1 className="display text-[34px] md:text-[48px] text-cream mb-3">
               Your AI Financial Assistant
             </h1>
@@ -214,7 +230,7 @@ export default function ChatPage() {
             </p>
           </div>
 
-          <div className="w-full">
+          <div className="mx-auto w-full max-w-4xl">
             <PromptInputBox
               onSend={handleSendMessage}
               isLoading={isLoading}
@@ -249,7 +265,7 @@ export default function ChatPage() {
           )}
 
           {resultData && resultData.extracted_data && (
-            <div className="w-full animate-in fade-in slide-in-from-bottom-4 duration-300 motion-reduce:animate-none">
+            <div className="mx-auto w-full max-w-2xl animate-in fade-in slide-in-from-bottom-4 duration-300 motion-reduce:animate-none">
               <div className="rounded-2xl border border-night-line bg-night-raised">
                 <div className="flex items-start justify-between gap-4 rounded-t-[15px] bg-receipt p-5 font-mono text-ink">
                   <div>
@@ -289,10 +305,17 @@ export default function ChatPage() {
 
                   <div className="border border-night-line rounded-2xl p-4">
                     <div className="flex items-center justify-between mb-3">
-                      <div>
-                        <div className="text-sm text-cream-soft mb-1">Category</div>
-                        <div className="text-base font-semibold text-cream">
-                          {categoryName(resultData.extracted_data.category || "unknown")}
+                      <div className="flex items-center gap-3">
+                        <Emote
+                          key={resultData.extracted_data.category}
+                          name={categoryEmote(resultData.extracted_data.category)}
+                          className="emote-pop size-12"
+                        />
+                        <div>
+                          <div className="text-sm text-cream-soft">Category</div>
+                          <div className="text-base font-semibold text-cream">
+                            {categoryName(resultData.extracted_data.category || "unknown")}
+                          </div>
                         </div>
                       </div>
                       {resultData.ledger_result?.id && (
@@ -360,25 +383,37 @@ export default function ChatPage() {
           )}
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-8">
-            {[
-              { href: "/accounts", title: "Add Payment Method", line: "Connect your bank, card, or wallet" },
-              { href: "/reports", title: "View Reports", line: "See your spending insights" },
-              { href: "/transactions", title: "All Transactions", line: "View your complete history" },
-            ].map((card) => (
+            {([
+              { href: "/accounts", art: "card", title: "Add Payment Method", line: "Connect your bank, card, or wallet" },
+              { href: "/reports", art: "coin", title: "View Reports", line: "See your spending insights" },
+              { href: "/transactions", art: "book", title: "All Transactions", line: "View your complete history" },
+            ] as const).map((card) => (
               <Link
                 key={card.href}
                 href={card.href}
-                className="rounded-2xl border border-night-line bg-night-raised p-6 transition-[transform,border-color] duration-150 hover:border-cream/40 active:scale-[0.97]"
+                className="group flex items-center gap-4 rounded-2xl border border-night-line bg-night-raised p-5 transition-[transform,border-color] duration-150 hover:border-cream/40 active:scale-[0.97]"
               >
-                <h3 className="text-lg font-semibold text-cream mb-2">{card.title}</h3>
-                <p className="text-sm text-cream-soft">{card.line}</p>
+                <Emote
+                  name={card.art}
+                  className="size-14 transition-transform duration-200 ease-(--ease-squash) motion-safe:group-hover:-rotate-6 motion-safe:group-hover:scale-110"
+                />
+                <div>
+                  <h3 className="text-lg font-semibold text-cream">{card.title}</h3>
+                  <p className="text-sm text-cream-soft">{card.line}</p>
+                </div>
               </Link>
             ))}
           </div>
 
           <div className="flex flex-wrap items-center justify-center gap-3 pt-12 pb-4">
-            {["Image Recognition", "Voice Input", "AI Categorization", "Smart Analytics"].map((label) => (
-              <div key={label} className="rounded-full border border-night-line px-4 py-2 text-xs text-cream-soft">
+            {([
+              ["phone", "Image Recognition"],
+              ["mic", "Voice Input"],
+              ["samosa", "AI Categorization"],
+              ["coin", "Smart Analytics"],
+            ] as const).map(([art, label]) => (
+              <div key={label} className="flex items-center gap-2 rounded-full border border-night-line bg-night-raised py-1.5 pl-2 pr-4 text-xs text-cream-soft">
+                <Emote name={art} className="size-7" />
                 {label}
               </div>
             ))}

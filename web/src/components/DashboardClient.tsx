@@ -69,7 +69,7 @@ export default function DashboardClient() {
   };
 
   return (
-    <main className="mx-auto mt-16 w-full max-w-5xl px-4 pb-16 pt-8 sm:px-6">
+    <main className="mx-auto mt-16 w-full max-w-5xl px-4 pb-36 pt-8 sm:px-6">
       {error && (
         <div role="alert" className="mb-6 flex flex-wrap items-center gap-3 rounded-xl border border-tomato-lift px-4 py-3">
           <p className="text-tomato-lift">Couldn&apos;t load your report. {error}</p>

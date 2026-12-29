@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { capitalize, categoryColor } from "@/lib/format";
+import { Emote, categoryEmote } from "@/components/art/Emote";
+import { capitalize } from "@/lib/format";
 
 export const categoryName = (key: string) => (key === "emi" ? "EMI" : capitalize(key));
 
@@ -147,7 +148,7 @@ export function AddLimit({ categories, adder, side }: { categories: readonly str
                       onClick={() => setPicked(key)}
                       className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-sm hover:bg-night-raised"
                     >
-                      <span aria-hidden className="size-2.5 shrink-0 rounded-[3px]" style={{ background: categoryColor(key) }} />
+                      <Emote name={categoryEmote(key)} className="size-7" />
                       {categoryName(key)}
                     </button>
                   </li>

@@ -235,6 +235,49 @@ export function Coin(props: P) {
   );
 }
 
+/** A bank card: credit accounts and EMIs. */
+export function BankCard(props: P) {
+  const body = "M62 112C140 102 262 106 338 110C352 112 360 120 361 136C364 184 360 236 358 274C356 290 348 298 334 299C250 304 142 302 66 298C50 297 42 289 41 274C38 224 38 184 42 134C44 120 50 113 62 112Z";
+  return (
+    <Svg {...props}>
+      <g transform="rotate(-9 200 200)">
+        <Sticker d={body} />
+        <Shape d={body} fill={PERI} w={9} />
+        <Patch d="M352 200C356 240 352 270 350 280C346 291 338 293 326 293C240 298 150 296 72 292C160 284 330 290 352 200Z" fill={shade(PERI, 28)} />
+        <Shape d="M41 150C150 143 260 147 361 148L361 184C260 180 150 180 40 186Z" fill={shade(PERI, 70)} w={6} />
+        <Shape d="M78 212C94 208 114 209 130 212L131 254C114 258 94 257 78 254Z" fill={MUSTARD} w={6} />
+        <Line d="M79 233L130 232M104 211L105 255" w={4} />
+        <Line d="M160 236C172 234 182 236 194 234M212 235C224 233 234 235 246 233M264 234C276 232 286 234 298 232" color={CREAM} w={9} />
+        <Line d="M80 278C110 275 150 278 186 275" color={CREAM} w={7} />
+        <Brush d="M60 128C130 120 230 124 330 126" w={7} />
+        <Shine d="M56 204C54 224 55 244 58 264" />
+      </g>
+    </Svg>
+  );
+}
+
+/** A passbook: bank accounts and studies. */
+export function Book(props: P) {
+  const cover = "M96 50C160 42 236 44 300 48C312 50 318 58 318 70C322 150 318 236 316 304C314 316 308 322 296 323C230 328 160 328 98 324C84 322 78 314 78 302C74 228 76 146 80 70C81 57 86 51 96 50Z";
+  const pages = "M88 306C160 322 240 320 312 308L320 78C336 80 344 88 345 102C348 184 345 266 341 328C339 342 331 349 318 350C250 356 180 355 114 350C96 348 86 330 88 306Z";
+  return (
+    <Svg {...props}>
+      <g transform="rotate(7 200 200)">
+        <Sticker d={`${pages}${cover}`} />
+        <Shape d={pages} fill={CREAM} />
+        <Line d="M112 336C180 344 260 342 326 334M333 110C336 180 333 260 330 322" w={3} />
+        <Shape d={cover} fill={LEAF} w={8} />
+        <Patch d="M304 56C311 130 309 230 304 312C240 320 170 320 122 316C200 308 290 300 296 220C300 160 300 100 304 56Z" fill={shade(LEAF, 24)} />
+        <Line d="M114 50C109 130 110 240 114 323" w={6} />
+        <Shape d="M148 100C190 94 240 96 282 100L282 178C240 182 190 181 148 178Z" fill={CREAM} w={6} />
+        <Line d="M168 126C200 122 230 125 262 123M168 150C190 147 214 150 236 148" w={7} />
+        <Brush d="M136 210C134 250 138 280 140 304M200 216C196 250 200 280 198 306" w={8} />
+        <Shine d="M94 80C91 130 92 180 94 226" w={7} />
+      </g>
+    </Svg>
+  );
+}
+
 const SVG_ART = { ticket: Ticket, bulb: Bulb, medicine: Medicine, samosa: Samosa };
 
 export function Sprite({ name, className, style }: { name: ItemId; className?: string; style?: CSSProperties }) {

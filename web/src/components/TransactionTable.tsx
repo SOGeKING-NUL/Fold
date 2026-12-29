@@ -5,6 +5,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { ChevronDown } from "lucide-react";
 import type { Transaction, TransactionPatch } from "@/lib/api";
 import { capitalize, formatINR } from "@/lib/format";
+import { Emote, categoryEmote } from "@/components/art/Emote";
 import EditForm from "@/components/transactions/EditForm";
 import { TYPE_LABELS, groupByDay, istDay } from "@/components/transactions/logic";
 
@@ -159,6 +160,7 @@ function RowBody({ tx }: { tx: Transaction }) {
 
   return (
     <>
+      <Emote name={tx.type === "expense" ? categoryEmote(tx.category) : "coin"} className="size-10" />
       <span className="min-w-0 flex-1">
         <span className="block truncate font-medium">{tx.description || TYPE_LABELS[tx.type]}</span>
         <span className="block text-sm text-cream-soft">

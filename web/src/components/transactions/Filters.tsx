@@ -59,7 +59,7 @@ export default function Filters({ filters, onChange }: Props) {
   return (
     <search className="flex flex-wrap items-center gap-2">
       <div
-        className={`flex h-11 shrink-0 items-center overflow-hidden rounded-full border border-night-line transition-[width] duration-250 ease-(--ease-out) focus-within:border-mustard motion-reduce:transition-none ${
+        className={`flex h-11 shrink-0 items-center overflow-hidden rounded-full border border-night-line bg-night transition-[width] duration-250 ease-(--ease-out) focus-within:border-mustard motion-reduce:transition-none ${
           open ? "w-full md:w-44" : "w-11"
         }`}
       >

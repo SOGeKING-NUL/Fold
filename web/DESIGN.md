@@ -5,6 +5,7 @@ One idea: **a till receipt that folds.** Everything you spend gets printed on it
 ## Surfaces
 - **Paper** (`bg-paper`, `text-ink`): landing hero, login, sign-up.
 - **Night** (`bg-night`, `text-cream`): the lower half of the landing page and the whole signed-in app. Raised panels are `bg-night-raised` with a `border-night-line` hairline.
+- **Dusk** (`AppSky`): the gradient behind every signed-in page. Each page has its own horizon and glow colour, mixed into night so cream text stays readable. Controls that sit straight on it need `bg-night`. Drawn waves close the page, so give `main` `pb-36`.
 - **Receipt** (`bg-receipt`, `text-ink`, `font-mono`): only for things that really are a receipt or a ledger line. Torn zigzag ends, no rounded corners.
 
 ## Colour
@@ -24,6 +25,7 @@ Thick, slightly wobbly navy ink outlines, flat gouache fill with grain, a few sh
 - Three painted pieces: `public/art/auto.webp`, `chai.webp`, `shoe.webp`.
 - The rest are SVG in `src/components/art`, drawn to match and split into named parts so they can move.
 - Original drawings only. No brand logos.
+- In the app the same objects are small stickers: `<Emote>`, with `categoryEmote` and `accountEmote` for which goes with what. They are decoration, so a name always sits next to them.
 - On night, objects need a cream sticker edge or the navy outline disappears.
 
 ## Motion

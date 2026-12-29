@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { ClerkProvider } from "@clerk/nextjs";
 import "./globals.css";
 import { Navbar } from "@/components/Navbar";
-import { BackendNotice } from "@/components/BackendNotice";
+import { AppSky } from "@/components/AppSky";
 import { Anek_Devanagari, Anek_Latin, JetBrains_Mono } from "next/font/google";
 
 const sans = Anek_Latin({
@@ -40,9 +40,9 @@ export default function RootLayout({
   return (
     <ClerkProvider signInUrl="/login" signUpUrl="/sign-up" appearance={{ cssLayerName: "clerk" }}>
       <html lang="en" className={`${sans.variable} ${deva.variable} ${mono.variable} h-full antialiased`}>
-        <body className="min-h-full flex flex-col font-sans">
+        <body className="relative min-h-full flex flex-col font-sans">
           <Navbar />
-          <BackendNotice />
+          <AppSky />
           <div className="flex-1 flex flex-col">{children}</div>
         </body>
       </html>

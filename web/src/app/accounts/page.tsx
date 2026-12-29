@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useAuth } from "@clerk/nextjs";
+import { Emote, accountEmote } from "@/components/art/Emote";
 import { OrbitalLoader } from "@/components/ui/OrbitalLoader";
 import { CreditCard } from "@/components/shared-assets/credit-card/credit-card";
 import { AccountForm } from "@/components/accounts/AccountForm";
@@ -133,13 +134,16 @@ export default function AccountsPage() {
       )}
 
 
-      <main className="max-w-7xl mx-auto px-4 py-8 mt-16">
+      <main className="max-w-7xl mx-auto px-4 pb-36 pt-8 mt-16">
         <p role="status" className="sr-only">{announcement}</p>
         <div className="mb-8">
           <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
-            <div>
-              <h1 className="text-3xl font-bold text-cream mb-2">Accounts</h1>
-              <p className="text-cream-soft">Manage your financial accounts</p>
+            <div className="flex items-center gap-4">
+              <Emote name="card" className="emote-pop size-16" />
+              <div>
+                <h1 className="display text-4xl text-cream mb-1">Accounts</h1>
+                <p className="text-cream-soft">Manage your financial accounts</p>
+              </div>
             </div>
             <button
               ref={addButtonRef}
@@ -154,17 +158,20 @@ export default function AccountsPage() {
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div className="p-5 bg-night-raised border border-night-line rounded-2xl">
+            <div className="relative p-5 pr-20 bg-night-raised border border-night-line rounded-2xl">
+              <Emote name="coin" className="absolute right-4 top-1/2 size-14 -translate-y-1/2" />
               <p className="text-sm text-cream-soft mb-1">Total Balance</p>
               <p className={`text-2xl font-bold ${accounts.reduce((sum, acc) => sum + acc.balance / 100, 0) < 0 ? 'text-tomato-lift' : 'text-cream'}`}>
                 ₹{accounts.reduce((sum, acc) => sum + acc.balance / 100, 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
               </p>
             </div>
-            <div className="p-5 bg-night-raised border border-night-line rounded-2xl">
+            <div className="relative p-5 pr-20 bg-night-raised border border-night-line rounded-2xl">
+              <Emote name="book" className="absolute right-4 top-1/2 size-14 -translate-y-1/2" />
               <p className="text-sm text-cream-soft mb-1">Total Accounts</p>
               <p className="text-2xl font-bold text-cream">{accounts.length}</p>
             </div>
-            <div className="p-5 bg-night-raised border border-night-line rounded-2xl">
+            <div className="relative p-5 pr-20 bg-night-raised border border-night-line rounded-2xl">
+              <Emote name="phone" className="absolute right-4 top-1/2 size-14 -translate-y-1/2" />
               <p className="text-sm text-cream-soft mb-1">Linked UPI Apps</p>
               <p className="text-2xl font-bold text-cream">{profiles.length}</p>
             </div>
@@ -221,11 +228,7 @@ export default function AccountsPage() {
             <div className="space-y-6">
               {accounts.length === 0 ? (
                 <div className="text-center py-20">
-                  <div className="w-20 h-20 mx-auto mb-4 rounded-full bg-cream/5 flex items-center justify-center">
-                    <svg className="w-10 h-10 text-cream-soft" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z" />
-                    </svg>
-                  </div>
+                  <Emote name="card" className="mx-auto mb-4 size-28" />
                   <h3 className="text-xl font-semibold text-cream mb-2">No accounts yet</h3>
                   <p className="text-cream-soft mb-6">Get started by adding your first account</p>
                   <button onClick={handleOpenAdd} className="px-6 py-3 bg-mustard hover:bg-mustard/90 text-ink rounded-xl font-medium transition-colors cursor-pointer">
@@ -375,7 +378,10 @@ export default function AccountsPage() {
                 const balance = acc.balance / 100;
                 return (
                   <div key={acc.id} className="p-5 bg-night-raised border border-night-line rounded-2xl hover:bg-cream/5 transition-all">
-                    <h3 className="text-lg font-semibold text-cream mb-2">{acc.name}</h3>
+                    <div className="mb-2 flex items-center gap-3">
+                      <Emote name="coin" className="size-11" />
+                      <h3 className="min-w-0 break-words text-lg font-semibold text-cream">{acc.name}</h3>
+                    </div>
                     <p className={`text-2xl font-bold ${balance < 0 ? 'text-tomato-lift' : 'text-cream'}`}>
                       ₹{balance.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                     </p>
@@ -455,9 +461,12 @@ function PaymentProfilesSection({ userRef, profiles, accounts, onRefresh }: { us
     <div className="space-y-4">
       {profiles.map(p => (
         <div key={p.id} className="p-4 bg-night-raised border border-night-line rounded-2xl flex justify-between items-center hover:bg-cream/5 hover:border-cream/30 transition-all duration-300 shadow-lg">
-          <div>
-            <h3 className="text-cream font-medium capitalize">{p.provider}</h3>
-            <p className="text-sm text-cream-soft">{p.profile_name}</p>
+          <div className="flex items-center gap-3">
+            <Emote name="phone" className="size-11" />
+            <div>
+              <h3 className="text-cream font-medium capitalize">{p.provider}</h3>
+              <p className="text-sm text-cream-soft">{p.profile_name}</p>
+            </div>
           </div>
           <div className="text-right">
             <span className="text-xs text-cream-soft block mb-1">Linked to</span>
@@ -613,11 +622,14 @@ function AccountCard({ account, userRef, onEdit, onRefresh }: { account: Account
   return (
     <div className="p-4 bg-night-raised border border-night-line rounded-2xl hover:bg-cream/5 transition-all">
       <div className="flex justify-between items-start mb-3">
-        <div>
-          <h3 className="text-cream font-medium">{account.name}</h3>
-          <span className={`inline-block px-2 py-0.5 rounded text-xs mt-1 border ${typeColors[account.account_type] || typeColors.bank}`}>
-            {account.account_type}
-          </span>
+        <div className="flex min-w-0 items-center gap-3">
+          <Emote name={accountEmote(account.account_type)} className="size-12" />
+          <div className="min-w-0">
+            <h3 className="break-words text-cream font-medium">{account.name}</h3>
+            <span className={`inline-block px-2 py-0.5 rounded text-xs mt-1 border ${typeColors[account.account_type] || typeColors.bank}`}>
+              {account.account_type}
+            </span>
+          </div>
         </div>
         {account.is_default && (
           <span className="px-2 py-0.5 bg-mustard/15 text-mustard rounded text-xs border border-mustard/35">

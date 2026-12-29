@@ -6,7 +6,7 @@ export default function DashboardPage() {
   return (
     <Suspense
       fallback={
-        <main className="mx-auto mt-16 w-full max-w-5xl px-4 pb-16 pt-8 sm:px-6">
+        <main className="mx-auto mt-16 w-full max-w-5xl px-4 pb-36 pt-8 sm:px-6">
           <ReportsSkeleton />
         </main>
       }
