@@ -12,7 +12,7 @@ export default clerkMiddleware(async (auth, request) => {
   if (!isPublicRoute(request)) {
     await auth.protect()
   }
-})
+}, { signInUrl: '/login', signUpUrl: '/sign-up' })
 
 export const config = {
   matcher: [

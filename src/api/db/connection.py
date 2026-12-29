@@ -1,8 +1,10 @@
 import os
 import time
 import logging
+import threading
 from contextlib import contextmanager
 import psycopg
+from psycopg_pool import ConnectionPool
 from api.config import get_settings
 
 _logger = logging.getLogger(__name__)
@@ -16,26 +18,89 @@ def _get_cached_settings():
         _cached_settings = get_settings()
     return _cached_settings
 
+# The database suspends when idle and drops its connections, so one that has sat
+# longer than this is tested before use. Testing every time costs a round trip.
+_IDLE_CHECK_SECONDS = 60
+
+_pool: ConnectionPool | None = None
+_pool_lock = threading.Lock()
+
+
+def _mark_used(conn) -> None:
+    conn._idle_since = time.monotonic()
+
+
+def _check_if_idle(conn) -> None:
+    if time.monotonic() - conn._idle_since <= _IDLE_CHECK_SECONDS:
+        return
+    try:
+        ConnectionPool.check_connection(conn)
+    except psycopg.Error:
+        # The others sat idle as long: replace them all now, or each one fails
+        # in turn with a growing pause between them until the timeout.
+        _pool.drain()
+        raise
+
+
+def _get_pool() -> ConnectionPool:
+    global _pool
+    with _pool_lock:
+        if _pool is None:
+            _pool = ConnectionPool(
+                _get_cached_settings().database_url,
+                min_size=2,
+                max_size=10,
+                timeout=15,
+                # Bounds the retry backoff (default 300s), so the pool recovers
+                # soon after the network or database comes back.
+                reconnect_timeout=30,
+                # No prepared statements: the host may be a transaction pooler.
+                # Keepalives let the OS spot a socket that died while the machine slept.
+                kwargs={
+                    "connect_timeout": 10,
+                    "prepare_threshold": None,
+                    "keepalives_idle": 30,
+                    "keepalives_interval": 5,
+                },
+                configure=_mark_used,
+                check=_check_if_idle,
+                open=True,
+            )
+        return _pool
+
+
+def close_pool() -> None:
+    global _pool
+    with _pool_lock:
+        if _pool is not None:
+            _pool.close()
+            _pool = None
+
+
 @contextmanager
 def get_db_connection():
-    """Open a connection to the database with retry logic for DNS failures."""
-    settings = _get_cached_settings()
-    last_exc: Exception | None = None
-    for attempt in range(3):
+    """A pooled connection that commits on success and rolls back on error."""
+    with _get_pool().connection() as conn:
         try:
-            with psycopg.connect(
-                settings.database_url,
-                connect_timeout=10,   # Don't hang forever on slow Neon cold-starts
-            ) as conn:
-                yield conn
-                return
-        except psycopg.OperationalError as exc:
-            if "getaddrinfo failed" not in str(exc) or attempt == 2:
-                raise
-            last_exc = exc
-            time.sleep(0.5 * (attempt + 1))
-    if last_exc is not None:
-        raise last_exc
+            yield conn
+        finally:
+            _mark_used(conn)
+
+
+@contextmanager
+def get_read_connection():
+    """
+    For a single SELECT: autocommit skips the BEGIN and COMMIT round trips.
+    Not for writes, or for several reads that must agree with each other.
+    """
+    with get_db_connection() as conn:
+        conn.autocommit = True
+        try:
+            yield conn
+        finally:
+            if not conn.closed:
+                conn.autocommit = False
+
 
 def ensure_schema() -> None:
     """Create all tables and indexes if they don't exist."""
@@ -132,6 +197,18 @@ def ensure_schema() -> None:
                     mime_type TEXT,
                     file_bytes BYTEA NOT NULL,
                     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                );
+
+                -- FALSE for imported statement rows: they never moved a balance.
+                ALTER TABLE transactions
+                    ADD COLUMN IF NOT EXISTS affects_balance BOOLEAN NOT NULL DEFAULT TRUE;
+
+                CREATE TABLE IF NOT EXISTS budgets (
+                    id BIGSERIAL PRIMARY KEY,
+                    user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    category TEXT NOT NULL,
+                    limit_minor BIGINT NOT NULL CHECK (limit_minor > 0),
+                    UNIQUE(user_id, category)
                 );
             """)
         conn.commit()

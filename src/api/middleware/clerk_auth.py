@@ -106,12 +106,13 @@ class ClerkAuth:
             # Step 1: Get the RSA public key that signed this token
             signing_key = self.jwks_client.get_signing_key_from_jwt(token)
 
-            # Step 2: Decode and verify (disable strict expiry to treat tokens as long-lived)
+            # Step 2: Decode and verify. A token must carry an expiry; leeway covers clock drift.
             payload = jwt.decode(
                 token,
                 signing_key.key,
                 algorithms=["RS256"],
-                options={"verify_exp": False},
+                leeway=60,
+                options={"require": ["exp"]},
             )
             return payload
 

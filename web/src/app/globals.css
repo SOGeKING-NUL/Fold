@@ -1,83 +1,88 @@
+/* Clerk's styles get their own layer so utility classes can override them. */
+@layer theme, base, clerk, components, utilities;
+
 @import "tailwindcss";
 @import "tw-animate-css";
 
 @custom-variant dark (&:is(.dark *));
 
+/* See web/DESIGN.md. Landing and auth pages sit on paper; the signed-in app sits on night. */
 :root {
-  --background: oklch(0.12 0.015 240);
-  --foreground: oklch(0.95 0.005 240);
-  --card: oklch(0.15 0.015 240);
-  --card-foreground: oklch(0.95 0.005 240);
-  --popover: oklch(0.15 0.015 240);
-  --popover-foreground: oklch(0.95 0.005 240);
-  --primary: oklch(0.55 0.15 220);
-  --primary-foreground: oklch(0.98 0.005 240);
-  --secondary: oklch(0.2 0.015 240);
-  --secondary-foreground: oklch(0.95 0.005 240);
-  --muted: oklch(0.18 0.015 240);
-  --muted-foreground: oklch(0.6 0.01 240);
-  --accent: oklch(0.2 0.015 240);
-  --accent-foreground: oklch(0.95 0.005 240);
-  --destructive: oklch(0.5 0.2 25);
-  --destructive-foreground: oklch(0.95 0.005 240);
-  --border: oklch(0.22 0.015 240);
-  --input: oklch(0.2 0.015 240);
-  --ring: oklch(0.55 0.15 220);
-  --chart-1: oklch(0.55 0.15 220);
-  --chart-2: oklch(0.6 0.15 180);
-  --chart-3: oklch(0.65 0.15 280);
-  --chart-4: oklch(0.7 0.15 140);
-  --chart-5: oklch(0.6 0.15 60);
-  --radius: 0.625rem;
-  --sidebar: oklch(0.15 0.015 240);
-  --sidebar-foreground: oklch(0.95 0.005 240);
-  --sidebar-primary: oklch(0.55 0.15 220);
-  --sidebar-primary-foreground: oklch(0.98 0.005 240);
-  --sidebar-accent: oklch(0.2 0.015 240);
-  --sidebar-accent-foreground: oklch(0.95 0.005 240);
-  --sidebar-border: oklch(0.22 0.015 240);
-  --sidebar-ring: oklch(0.55 0.15 220);
-}
+  --paper: #f1e7d0;
+  --receipt: #fdfaf1;
+  --ink: #17203f;
+  --ink-soft: #4a5273;
+  --night: #10172f;
+  --night-raised: #1a2446;
+  --night-line: #2f3b69;
+  --cream: #f6eedc;
+  --cream-soft: #b9bdd3;
+  --mustard: #edb52a;
+  --tomato: #d8412f;
+  --leaf: #1f9d4d;
+  --peri: #6a5bd6;
+  /* The budget glass only: milky chai, then kadak as the limit nears */
+  --chai: #c99a6b;
+  --chai-kadak: #a95a26;
+  /* Lifted versions for text and marks on night */
+  --tomato-lift: #ff8b78;
+  --leaf-lift: #63d692;
+  --peri-lift: #a79cff;
+  --chai-kadak-lift: #e58d50;
 
-.dark {
-  --background: oklch(0.145 0 0);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.145 0 0);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.145 0 0);
-  --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.985 0 0);
-  --primary-foreground: oklch(0.205 0 0);
-  --secondary: oklch(0.269 0 0);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.708 0 0);
-  --accent: oklch(0.269 0 0);
-  --accent-foreground: oklch(0.985 0 0);
-  --destructive: oklch(0.396 0.141 25.723);
-  --destructive-foreground: oklch(0.637 0.237 25.331);
-  --border: oklch(0.269 0 0);
-  --input: oklch(0.269 0 0);
-  --ring: oklch(0.439 0 0);
-  --chart-1: oklch(0.488 0.243 264.376);
-  --chart-2: oklch(0.696 0.17 162.48);
-  --chart-3: oklch(0.769 0.188 70.08);
-  --chart-4: oklch(0.627 0.265 303.9);
-  --chart-5: oklch(0.645 0.246 16.439);
-  --sidebar: oklch(0.205 0 0);
-  --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.488 0.243 264.376);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.269 0 0);
-  --sidebar-accent-foreground: oklch(0.985 0 0);
-  --sidebar-border: oklch(0.269 0 0);
-  --sidebar-ring: oklch(0.439 0 0);
+  /* The landing page animates these two as you scroll; the navbar reads them. */
+  --tone-bg: var(--night);
+  --tone-fg: var(--cream);
+
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-squash: cubic-bezier(0.34, 1.4, 0.64, 1);
+
+  --background: var(--night);
+  --foreground: var(--cream);
+  --card: var(--night-raised);
+  --card-foreground: var(--cream);
+  --popover: var(--night-raised);
+  --popover-foreground: var(--cream);
+  --primary: var(--mustard);
+  --primary-foreground: var(--ink);
+  --secondary: #243056;
+  --secondary-foreground: var(--cream);
+  --muted: #202b50;
+  --muted-foreground: var(--cream-soft);
+  --accent: #243056;
+  --accent-foreground: var(--cream);
+  --destructive: var(--tomato);
+  --destructive-foreground: #fff;
+  --border: var(--night-line);
+  --input: var(--night-line);
+  --ring: var(--mustard);
+  --radius: 0.75rem;
 }
 
 @theme inline {
-  /* App typography (wired via next/font variables in layout.tsx) */
-  --font-sans: var(--font-sans), ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", "Apple Color Emoji", "Segoe UI Emoji";
-  --font-mono: var(--font-mono), ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+  --font-sans: var(--font-anek), var(--font-anek-deva), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-receipt), ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --color-paper: var(--paper);
+  --color-receipt: var(--receipt);
+  --color-ink: var(--ink);
+  --color-ink-soft: var(--ink-soft);
+  --color-night: var(--night);
+  --color-night-raised: var(--night-raised);
+  --color-night-line: var(--night-line);
+  --color-cream: var(--cream);
+  --color-cream-soft: var(--cream-soft);
+  --color-mustard: var(--mustard);
+  --color-tomato: var(--tomato);
+  --color-leaf: var(--leaf);
+  --color-peri: var(--peri);
+  --color-chai: var(--chai);
+  --color-chai-kadak: var(--chai-kadak);
+  --color-tomato-lift: var(--tomato-lift);
+  --color-leaf-lift: var(--leaf-lift);
+  --color-peri-lift: var(--peri-lift);
+  --color-chai-kadak-lift: var(--chai-kadak-lift);
+  --color-tone-bg: var(--tone-bg);
+  --color-tone-fg: var(--tone-fg);
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -97,58 +102,36 @@
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
-  --color-chart-1: var(--chart-1);
-  --color-chart-2: var(--chart-2);
-  --color-chart-3: var(--chart-3);
-  --color-chart-4: var(--chart-4);
-  --color-chart-5: var(--chart-5);
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
-  --color-sidebar: var(--sidebar);
-  --color-sidebar-foreground: var(--sidebar-foreground);
-  --color-sidebar-primary: var(--sidebar-primary);
-  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
-  --color-sidebar-accent: var(--sidebar-accent);
-  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
-  --color-sidebar-border: var(--sidebar-border);
-  --color-sidebar-ring: var(--sidebar-ring);
 }
 
 @layer base {
   * {
-    @apply border-border outline-ring/50;
+    @apply border-border;
   }
-  
-  html {
-    @apply scroll-smooth;
-  }
-  
+
   body {
-    @apply bg-linear-to-br from-black via-gray-900 to-black text-white antialiased font-sans;
-    font-weight: 450;
-    font-size: 16px;
-    line-height: 1.65;
+    @apply bg-background text-foreground antialiased font-sans;
+    font-size: 17px;
+    line-height: 1.55;
   }
-  
+
   h1, h2, h3, h4, h5, h6 {
-    @apply font-light tracking-tight;
+    text-wrap: balance;
   }
 
-  :where(a, button, select, summary) {
-    @apply focus-visible:outline-none;
+  p {
+    text-wrap: pretty;
   }
 
-  :where(a, button, select, summary):focus-visible {
-    @apply ring-2 ring-[#1e3a8a]/60 ring-offset-2 ring-offset-black;
+  :where(a, button, select, summary, input, textarea, [role="slider"], [tabindex="0"]):focus-visible {
+    outline: 3px solid var(--mustard);
+    outline-offset: 3px;
   }
-  
-  :where(input, textarea) {
-    @apply focus-visible:outline-none focus:outline-none;
-  }
-  
-  /* Smooth scrolling for anchor links */
+
   @media (prefers-reduced-motion: no-preference) {
     html {
       scroll-behavior: smooth;
@@ -157,8 +140,15 @@
 }
 
 @layer utilities {
-  /* Used across landing page sections (approx 1400px). */
-  .max-w-350 {
-    max-width: 87.5rem;
+  /* Anek's width axis is the display voice: wide and heavy for shouting, narrow for receipts. */
+  .display {
+    font-weight: 800;
+    font-stretch: 112%;
+    letter-spacing: -0.03em;
+    line-height: 0.95;
+  }
+
+  .tnum {
+    font-variant-numeric: tabular-nums;
   }
 }

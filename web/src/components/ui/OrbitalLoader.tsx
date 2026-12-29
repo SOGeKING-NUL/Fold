@@ -1,72 +1,61 @@
 "use client"
 
-import React from "react"
-import { cva } from "class-variance-authority"
-import { motion } from "framer-motion"
+import { useEffect, useState } from "react"
+import { motion, useReducedMotion } from "framer-motion"
+import { Receipt } from "@/components/landing/Receipt"
 
-import { cn } from "@/lib/utils"
+/**
+ * A till receipt printing. Without `steps` it is a small looping spinner,
+ * with `steps` it prints them one by one and waits on the last.
+ */
+export function OrbitalLoader({ message, steps }: { message?: string; steps?: string[] }) {
+  const still = useReducedMotion()
+  const [printed, setPrinted] = useState(1)
+  const count = steps?.length ?? 0
 
-const orbitalLoaderVariants = cva("flex gap-2 items-center justify-center", {
-  variants: {
-    messagePlacement: {
-      bottom: "flex-col",
-      top: "flex-col-reverse",
-      right: "flex-row",
-      left: "flex-row-reverse",
-    },
-  },
-  defaultVariants: {
-    messagePlacement: "bottom",
-  },
-})
+  useEffect(() => {
+    if (count === 0) return
+    const timer = setInterval(() => setPrinted((n) => Math.min(n + 1, count)), 2200)
+    return () => clearInterval(timer)
+  }, [count])
 
-export interface OrbitalLoaderProps {
-  message?: string
-  /**
-   * Position of the message relative to the spinner.
-   * @default bottom
-   */
-  messagePlacement?: "top" | "bottom" | "left" | "right"
-}
-
-export function OrbitalLoader({
-  className,
-  message,
-  messagePlacement,
-  ...props
-}: React.ComponentProps<"div"> & OrbitalLoaderProps) {
-  return (
-    <div className={cn(orbitalLoaderVariants({ messagePlacement }))}>
-      <div className={cn("relative w-16 h-16", className)} {...props}>
-        <motion.div
-          className="absolute inset-0 border-2 border-transparent border-t-white rounded-full"
-          animate={{ rotate: 360 }}
-          transition={{
-            duration: 1,
-            repeat: Number.POSITIVE_INFINITY,
-            ease: "linear",
-          }}
-        />
-        <motion.div
-          className="absolute inset-2 border-2 border-transparent border-t-gray-400 rounded-full"
-          animate={{ rotate: -360 }}
-          transition={{
-            duration: 1.5,
-            repeat: Number.POSITIVE_INFINITY,
-            ease: "linear",
-          }}
-        />
-        <motion.div
-          className="absolute inset-4 border-2 border-transparent border-t-gray-600 rounded-full"
-          animate={{ rotate: 360 }}
-          transition={{
-            duration: 0.8,
-            repeat: Number.POSITIVE_INFINITY,
-            ease: "linear",
-          }}
-        />
+  if (steps) {
+    return (
+      <div role="status" className="flex justify-center">
+        <Receipt className="w-full! max-w-sm">
+          {steps.slice(0, printed).map((step, i) => (
+            <motion.div
+              key={step}
+              initial={still ? false : { clipPath: "inset(0 100% 0 0)" }}
+              animate={{ clipPath: "inset(0 0% 0 0)" }}
+              transition={{ duration: 0.35, ease: "linear" }}
+              className="flex justify-between gap-3 py-1 text-[13px]"
+            >
+              <span>{step}</span>
+              <span className="text-ink-soft">{i < printed - 1 ? "done" : "…"}</span>
+            </motion.div>
+          ))}
+        </Receipt>
       </div>
-      {message && <div className="text-gray-400 text-sm">{message}</div>}
+    )
+  }
+
+  return (
+    <div role="status" className="flex flex-col items-center gap-3">
+      <div className="drop-shadow-[0_2px_8px_rgba(0,0,0,0.25)]">
+        <Receipt className="flex w-20! flex-col gap-2 px-3!">
+          {[1, 0.65, 0.85].map((width, i) => (
+            <motion.span
+              key={i}
+              className="h-1.5 origin-left bg-ink"
+              style={{ width: `${width * 100}%` }}
+              animate={still ? undefined : { scaleX: [0, 1, 1, 0] }}
+              transition={{ duration: 1.5, times: [0, 0.3, 0.9, 1], delay: i * 0.18, repeat: Infinity }}
+            />
+          ))}
+        </Receipt>
+      </div>
+      {message ? <p className="text-sm font-medium">{message}</p> : <span className="sr-only">Loading</span>}
     </div>
   )
 }

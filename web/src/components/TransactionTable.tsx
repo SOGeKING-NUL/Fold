@@ -1,99 +1,177 @@
 "use client";
 
-import { Transaction } from "@/lib/api";
-import { formatINR, formatDateTime, capitalize, categoryColor } from "@/lib/format";
-import { Badge } from "@/components/ui/badge";
+import { useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
+import { ChevronDown } from "lucide-react";
+import type { Transaction, TransactionPatch } from "@/lib/api";
+import { capitalize, formatINR } from "@/lib/format";
+import EditForm from "@/components/transactions/EditForm";
+import { TYPE_LABELS, groupByDay, istDay } from "@/components/transactions/logic";
 
 interface Props {
   transactions: Transaction[];
   showViewAll?: boolean;
   onViewAll?: () => void;
+  /** With onSave and onDelete the rows can be edited and days show totals. Without them it is read-only. */
+  onSave?: (tx: Transaction, patch: TransactionPatch) => Promise<void>;
+  onDelete?: (tx: Transaction) => void;
+  errors?: Record<number, string>;
+  /** Day that may have more rows not loaded yet. */
+  partialDay?: string;
 }
 
-function badgeVariant(type: string) {
-  const map: Record<string, "expense" | "income" | "investment" | "transfer" | "default"> = {
-    expense: "expense",
-    income: "income",
-    transfer: "transfer",
-    opening_balance: "default",
-  };
-  return map[type] || "default";
+const EASE = [0.22, 1, 0.36, 1] as const;
+const fold = { opacity: 0, rotateX: -88, transition: { duration: 0.24, ease: EASE } };
+
+function dayLabel(day: string): string {
+  const today = istDay(new Date().toISOString());
+  const daysAgo = (Date.parse(today) - Date.parse(day)) / 86_400_000;
+  if (daysAgo === 0) return "Today";
+  if (daysAgo === 1) return "Yesterday";
+  return new Date(`${day}T00:00:00Z`).toLocaleDateString("en-IN", {
+    timeZone: "UTC",
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    year: day.slice(0, 4) === today.slice(0, 4) ? undefined : "numeric",
+  });
 }
 
 export default function TransactionTable({
   transactions,
   showViewAll,
   onViewAll,
+  onSave,
+  onDelete,
+  errors,
+  partialDay,
 }: Props) {
+  const [editing, setEditing] = useState<number | null>(null);
+  const editable = Boolean(onSave && onDelete);
+
+  const close = (id: number) => {
+    setEditing(null);
+    requestAnimationFrame(() => document.getElementById(`tx-${id}`)?.focus());
+  };
+
   if (!transactions.length) {
-    return (
-      <div className="flex flex-col items-center justify-center py-12 text-gray-500">
-        <svg className="w-12 h-12 mb-3 opacity-20" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
-        </svg>
-        <p className="text-sm">No transactions found</p>
-      </div>
-    );
+    return <p className="py-12 text-center text-cream-soft">No transactions yet.</p>;
   }
 
   return (
     <section>
-      <div className="flex items-center justify-between mb-3 px-1">
-        <h2 className="text-xs font-medium text-gray-400 uppercase tracking-wider">
-          Transaction History
-        </h2>
-        {showViewAll && (
-          <button
-            onClick={onViewAll}
-            className="text-xs font-medium text-blue-400 hover:text-blue-300 transition-colors cursor-pointer"
-          >
+      {showViewAll && (
+        <div className="flex justify-end">
+          <button onClick={onViewAll} className="h-10 cursor-pointer px-2 font-medium text-mustard hover:underline">
             View all
           </button>
-        )}
-      </div>
-      <div className="rounded-2xl border border-white/10 bg-white/5 backdrop-blur-sm overflow-hidden shadow-lg">
-        <div className="divide-y divide-white/10">
-          {transactions.map((tx) => {
-            const amount = tx.amount || 0;
-
-            return (
-              <div
-                key={tx.id}
-                className="flex items-center gap-4 px-5 py-4 hover:bg-white/[0.07] transition-all duration-200 group"
-              >
-                <div
-                  className="w-2 h-2 rounded-full shrink-0 shadow-sm"
-                  style={{ backgroundColor: categoryColor(tx.type) }}
-                />
-                <div className="flex-1 min-w-0">
-                  <p className="text-sm font-medium text-white group-hover:text-blue-300 transition-colors truncate">
-                    {tx.description || capitalize(tx.type || "transaction")}
-                  </p>
-                  <p className="text-[11px] text-gray-400 flex items-center gap-2 mt-1">
-                    <span>{formatDateTime(tx.occurred_at)}</span>
-                    <span className="w-1 h-1 bg-gray-600 rounded-full" />
-                    {tx.source && (
-                      <span className="text-gray-400">
-                        via {capitalize(tx.source)}
-                      </span>
-                    )}
-                  </p>
-                </div>
-                <div className="text-right shrink-0 space-y-1">
-                  <p className="text-sm font-bold text-white tabular-nums">
-                    {formatINR(amount)}
-                  </p>
-                  <div className="scale-75 origin-right">
-                    <Badge variant={badgeVariant(tx.type)}>
-                      {capitalize(tx.type || "transaction")}
-                    </Badge>
-                  </div>
-                </div>
-              </div>
-            );
-          })}
         </div>
-      </div>
+      )}
+      <ul className="relative">
+        <AnimatePresence initial={false} mode="popLayout">
+          {/* One flat list, so a row whose date changes slides to its new day and keeps focus. */}
+          {groupByDay(transactions).flatMap((group) => [
+            <motion.li
+              key={group.day}
+              layout="position"
+              exit={{ opacity: 0 }}
+              className="flex w-full flex-wrap items-baseline justify-between gap-x-4 border-b-2 border-night-line pb-2 pt-7 first:pt-0"
+            >
+              <h2 className="text-lg font-semibold">{dayLabel(group.day)}</h2>
+              {editable && (group.spent > 0 || group.received > 0) && (
+                <p className="tnum font-mono text-sm text-cream-soft">
+                  {group.spent > 0 && <span>spent {formatINR(group.spent)}</span>}
+                  {group.spent > 0 && group.received > 0 && " · "}
+                  {group.received > 0 && <span className="text-leaf-lift">+{formatINR(group.received)}</span>}
+                  {group.day === partialDay && " so far"}
+                </p>
+              )}
+            </motion.li>,
+            ...group.rows.map((tx) => {
+              const open = editing === tx.id;
+              const body = <RowBody tx={tx} />;
+              return (
+                <motion.li
+                  key={tx.id}
+                  layout="position"
+                  initial={{ opacity: 0, rotateX: -88 }}
+                  animate={{ opacity: 1, rotateX: 0 }}
+                  exit={fold}
+                  style={{ transformOrigin: "top", transformPerspective: 700 }}
+                  className={`w-full border-b border-night-line ${open ? "bg-night-raised" : "bg-night"}`}
+                >
+                  {editable ? (
+                    <button
+                      id={`tx-${tx.id}`}
+                      type="button"
+                      aria-expanded={open}
+                      onClick={() => (open ? close(tx.id) : setEditing(tx.id))}
+                      className="flex w-full cursor-pointer items-center gap-3 px-2 py-3 text-left transition-colors hover:bg-night-raised active:bg-night-raised sm:px-3"
+                    >
+                      {body}
+                      <ChevronDown
+                        aria-hidden
+                        className={`size-4 shrink-0 text-cream-soft transition-transform duration-200 ${open ? "rotate-180" : ""}`}
+                      />
+                    </button>
+                  ) : (
+                    <div className="flex items-center gap-3 px-2 py-3 sm:px-3">{body}</div>
+                  )}
+                  {open && (
+                    <EditForm
+                      tx={tx}
+                      onSave={(patch) => onSave!(tx, patch)}
+                      onClose={() => close(tx.id)}
+                      onDelete={() => {
+                        setEditing(null);
+                        onDelete!(tx);
+                      }}
+                    />
+                  )}
+                  {errors?.[tx.id] && (
+                    <p role="alert" className="px-3 pb-3 text-sm text-tomato-lift">
+                      Could not delete this. {errors[tx.id]}
+                    </p>
+                  )}
+                </motion.li>
+              );
+            }),
+          ])}
+        </AnimatePresence>
+      </ul>
     </section>
+  );
+}
+
+function RowBody({ tx }: { tx: Transaction }) {
+  const paid =
+    tx.type === "transfer" && tx.to_account_name
+      ? `${tx.account_name ?? "Deleted account"} to ${tx.to_account_name}`
+      : tx.payment_provider || tx.account_name;
+  const what = tx.type === "expense" || tx.type === "income" ? capitalize(tx.category) : TYPE_LABELS[tx.type];
+  // Imported rows carry no real time of day.
+  const time =
+    tx.affects_balance &&
+    new Date(tx.occurred_at).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "numeric", minute: "2-digit" });
+  const meta = [what, paid, time].filter(Boolean).join(" · ");
+  const tone =
+    tx.type === "income" ? "text-leaf-lift" : tx.type === "expense" ? "text-cream" : "text-cream-soft";
+
+  return (
+    <>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate font-medium">{tx.description || TYPE_LABELS[tx.type]}</span>
+        <span className="block text-sm text-cream-soft">
+          {meta}
+          {!tx.affects_balance && (
+            <span className="ml-2 whitespace-nowrap rounded-sm border border-night-line px-1.5 text-xs">from statement</span>
+          )}
+        </span>
+      </span>
+      <span className={`tnum shrink-0 font-mono text-[0.95rem] ${tone}`}>
+        {tx.type === "income" && "+"}
+        {formatINR(tx.amount)}
+      </span>
+    </>
   );
 }

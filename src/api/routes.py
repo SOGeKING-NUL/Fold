@@ -17,7 +17,7 @@ Pipelines:
 import os
 import sys
 import tempfile
-from fastapi import APIRouter, UploadFile, File, HTTPException
+from fastapi import APIRouter, Depends, UploadFile, File, HTTPException
 
 # ─── Fix imports: add `src/` to the Python path ─────────────────────────
 SRC_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -33,6 +33,7 @@ from api.schemas import (
     ErrorResponse,
 )
 from api.config import get_settings
+from api.controllers.web_controller import get_current_user
 from nlp.inference import TransactionExtractor
 from nlp.llm_structurer import structure_from_ocr
 from stt.transcriber import transcribe_audio
@@ -42,7 +43,8 @@ from ocr.upi_detector import UPIAppDetector
 _logger = logging.getLogger(__name__)
 
 # ─── Router ──────────────────────────────────────────────────────────────
-router = APIRouter(prefix="/api/v1")
+# The lock is on the router, so a newly added endpoint is locked by default.
+router = APIRouter(prefix="/api/v1", dependencies=[Depends(get_current_user)])
 
 # ─── Lazy-loaded AI engines (initialized once on first request) ──────────
 _nlp: TransactionExtractor | None = None

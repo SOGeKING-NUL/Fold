@@ -13,12 +13,13 @@ That's it — one auth system, no cookies, no magic links.
 """
 
 import logging
-from datetime import datetime
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from datetime import date
+from typing import Literal
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 
 from api.middleware.clerk_auth import clerk_auth
-from api.repositories.user_repository import get_or_create_user_from_clerk
-from api.repositories.ledger_repository import get_report_window_summary, get_breakdown
+from api.repositories.user_repository import ensure_user
+from api.schemas import BudgetRequest, TransactionPatch
 from api.services import ledger_service
 
 _logger = logging.getLogger(__name__)
@@ -50,7 +51,7 @@ async def get_current_user(request: Request) -> dict:
         raise HTTPException(status_code=401, detail="Not authenticated")
 
     # Step 2: Find or create the user in our database
-    user = get_or_create_user_from_clerk(
+    user = ensure_user(
         clerk_user_id=user_info["clerk_user_id"],
         email=user_info.get("email"),
         full_name=user_info.get("full_name"),
@@ -90,90 +91,100 @@ async def auth_me(user: dict = Depends(get_current_user)):
 # ═══════════════════════════════════════════════════════════════════════
 
 @router.get("/dashboard")
-async def get_dashboard(
+def get_dashboard(
     user: dict = Depends(get_current_user),
-    period: str = Query(default="monthly", pattern="^(weekly|monthly)$"),
+    period: str = Query(default="monthly", pattern="^(weekly|monthly|quarterly)$"),
 ):
     """
     Single composite endpoint for the reports dashboard.
-    Returns summary totals, breakdowns, balances, and recent transactions.
+    Returns summary totals, breakdowns, trends, budgets, balances, and recent transactions.
     """
-    user_ref = user["user_ref"]
-    user_id = user["user_id"]
-
-    now = datetime.utcnow()
-    days = 7 if period == "weekly" else max(1, now.day)
-
-    from api.db.connection import get_db_connection
-    with get_db_connection() as conn:
-        summary = get_report_window_summary(user_id, days=days, conn=conn)
-        income = int(summary["income_minor"])
-        expense = int(summary["expense_minor"])
-        net = income - expense
-
-        by_category = get_breakdown(user_id, days=days, group_by="category", conn=conn)
-        by_payment_method = get_breakdown(user_id, days=days, group_by="payment_method", conn=conn)
-        by_account = get_breakdown(user_id, days=days, group_by="account", conn=conn)
-
-        accounts = ledger_service.list_accounts(user_ref)
-        tx_result = ledger_service.get_transactions(user_ref, limit=20, offset=0)
-        transactions = tx_result.get("rows", []) if isinstance(tx_result, dict) else tx_result
-
-    period_label = (
-        "Last 7 days"
-        if period == "weekly"
-        else f"{now.strftime('%B %Y')} (month to date)"
-    )
-
-    return {
-        "period": period,
-        "period_label": period_label,
-        "window_days": days,
-        "summary": {
-            "income_minor": income,
-            "expense_minor": expense,
-            "investment_minor": 0,
-            "net_cashflow_minor": net,
-        },
-        "by_category": [dict(r) for r in by_category],
-        "by_payment_method": [dict(r) for r in by_payment_method],
-        "by_account": [dict(r) for r in by_account],
-        "accounts": [dict(r) for r in accounts],
-        "daily_trend": [],
-        "recent_transactions": [_serialize(t) for t in transactions],
-    }
+    return ledger_service.get_dashboard(user["user_ref"], period)
 
 
 # ═══════════════════════════════════════════════════════════════════════
 # Transactions
 # ═══════════════════════════════════════════════════════════════════════
 
+def transaction_filters(
+    q: str | None = None,
+    category: str | None = None,
+    type: Literal["income", "expense", "transfer", "opening_balance"] | None = None,
+    from_day: date | None = Query(default=None, alias="from"),
+    to_day: date | None = Query(default=None, alias="to"),
+) -> dict:
+    """Query filters shared by the list and the CSV export. Days are IST."""
+    return {"q": q, "category": category, "type": type, "from": from_day, "to": to_day}
+
+
 @router.get("/transactions")
-async def get_transactions(
+def get_transactions(
     user: dict = Depends(get_current_user),
+    filters: dict = Depends(transaction_filters),
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
 ):
-    user_ref = user["user_ref"]
-    tx_result = ledger_service.get_transactions(user_ref, limit=limit, offset=offset)
-    rows = tx_result.get("rows", []) if isinstance(tx_result, dict) else tx_result
-    return {
-        "transactions": [_serialize(t) for t in rows],
-        "limit": limit,
-        "offset": offset,
-    }
+    return ledger_service.search_transactions(user["user_ref"], limit, offset, filters)
 
 
-# ── Helper ─────────────────────────────────────────────────────────────
+@router.get("/transactions/export.csv")
+def export_transactions(
+    user: dict = Depends(get_current_user),
+    filters: dict = Depends(transaction_filters),
+):
+    return Response(
+        ledger_service.export_transactions_csv(user["user_ref"], filters),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="fold-transactions.csv"'},
+    )
 
-def _serialize(t: dict) -> dict:
-    """Ensure all values are JSON-serializable."""
-    out = {}
-    for k, v in t.items():
-        if isinstance(v, datetime):
-            out[k] = v.isoformat()
-        elif hasattr(v, "items"):
-            out[k] = dict(v)
-        else:
-            out[k] = v
-    return out
+
+@router.patch("/transactions/{transaction_id}")
+def update_transaction(
+    transaction_id: int,
+    patch: TransactionPatch,
+    user: dict = Depends(get_current_user),
+):
+    try:
+        transaction = ledger_service.update_transaction(user["user_ref"], transaction_id, patch)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not transaction:
+        raise HTTPException(status_code=404, detail="Transaction not found")
+    return {"transaction": transaction}
+
+
+@router.delete("/transactions/{transaction_id}")
+def delete_transaction(transaction_id: int, user: dict = Depends(get_current_user)):
+    try:
+        deleted = ledger_service.delete_transaction(user["user_ref"], transaction_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Transaction not found")
+    return {"status": "deleted", "id": transaction_id}
+
+
+# ═══════════════════════════════════════════════════════════════════════
+# Budgets
+# ═══════════════════════════════════════════════════════════════════════
+
+@router.get("/budgets")
+def list_budgets(user: dict = Depends(get_current_user)):
+    return {"budgets": ledger_service.get_budgets(user["user_ref"])}
+
+
+@router.put("/budgets/{category}")
+def set_budget(category: str, body: BudgetRequest, user: dict = Depends(get_current_user)):
+    try:
+        budget = ledger_service.set_budget(user["user_ref"], category, body.limit_minor)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"budget": budget}
+
+
+@router.delete("/budgets/{category}")
+def delete_budget(category: str, user: dict = Depends(get_current_user)):
+    if not ledger_service.delete_budget(user["user_ref"], category):
+        raise HTTPException(status_code=404, detail="No budget is set for that category")
+    return {"status": "deleted"}

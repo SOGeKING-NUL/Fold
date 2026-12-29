@@ -6,8 +6,9 @@ All three pipelines (audio, text, image) converge on the same
 TransactionResponse output schema.
 """
 
-from pydantic import BaseModel
-from typing import Optional, Literal
+from datetime import datetime
+from pydantic import BaseModel, BeforeValidator, Field, StringConstraints
+from typing import Annotated, Optional, Literal
 
 
 # ─── Response Models ─────────────────────────────────────────────────────
@@ -44,6 +45,24 @@ class TextRequest(BaseModel):
     """Request body for the /extract/text endpoint."""
     text: str
 
+
+
+# The ten labels the classifier can return.
+CATEGORIES = (
+    "food", "travel", "shopping", "entertainment", "healthcare",
+    "education", "utilities", "emi", "investment", "friends",
+)
+
+
+class TransactionPatch(BaseModel):
+    description: Optional[str] = None
+    category: Optional[str] = None
+    amount_minor: Optional[int] = None
+    occurred_at: Optional[datetime] = None
+
+
+class BudgetRequest(BaseModel):
+    limit_minor: int = Field(gt=0, le=2**53)
 
 
 # Flat schema account types: cash (physical), bank (savings/current), credit (credit card)
@@ -83,13 +102,48 @@ class PrimaryFundingRequest(BaseModel):
     account_name: str
 
 
+# New names are limited; names used to look an account up allow more, for older rows.
+AccountName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)]
+AccountRef = Annotated[str, StringConstraints(min_length=1, max_length=200)]
+InstitutionName = Annotated[
+    Optional[Annotated[str, StringConstraints(strip_whitespace=True, max_length=60)]],
+    BeforeValidator(lambda v: v or None),
+]
+Last4 = Annotated[
+    Optional[Annotated[str, StringConstraints(pattern=r"^[0-9]{4}$")]],
+    BeforeValidator(lambda v: v or None),
+]
+
+
 class AccountUpsertRequest(BaseModel):
     user_ref: str
-    name: str
+    name: AccountName
     account_type: AccountType
-    institution_name: Optional[str] = None
-    account_number_last4: Optional[str] = None
-    opening_balance: Optional[float] = None
+    institution_name: InstitutionName = None
+    account_number_last4: Last4 = None
+    opening_balance: Optional[float] = None  # rupees; negative only for credit
+
+
+class AccountFields(BaseModel):
+    name: AccountName
+    account_type: AccountType
+    institution_name: InstitutionName = None
+    account_number_last4: Last4 = None
+    balance: int = Field(ge=-10**15, le=10**15)  # paise
+
+
+class AccountEditRequest(BaseModel):
+    account_name: AccountRef
+    new_data: AccountFields
+
+
+class AddFundsRequest(BaseModel):
+    account_name: AccountRef
+    amount_cents: int = Field(gt=0, le=10**15)  # paise
+
+
+class SetDefaultRequest(BaseModel):
+    account_name: AccountRef
 
 
 class AccountListResponse(BaseModel):

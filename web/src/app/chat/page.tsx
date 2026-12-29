@@ -1,14 +1,15 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { useAuth } from "@clerk/nextjs";
+import { ChevronDown } from "lucide-react";
 import { PromptInputBox } from "@/components/ui/ai-prompt-box";
 import { OrbitalLoader } from "@/components/ui/OrbitalLoader";
-import { SeamlessLoader } from "@/components/ui/SeamlessLoader";
+import { CategoryPicker, budgetLine, categoryName } from "./CategoryPicker";
+import type { Budget } from "@/lib/api";
 
 export default function ChatPage() {
-  const router = useRouter();
   const { getToken, isLoaded, isSignedIn } = useAuth();
   const [isLoading, setIsLoading] = useState(false);
 
@@ -16,6 +17,7 @@ export default function ChatPage() {
   const [processingMode, setProcessingMode] = useState<ProcessingMode>("text");
   type ExtractionResult = {
     message?: string;
+    budget_alert?: Budget | null;
     extracted_data?: {
       amount?: number;
       amount_source?: string;
@@ -116,29 +118,32 @@ export default function ChatPage() {
       }
 
       if (!response.ok) {
-        const error = await response.text();
-        throw new Error(error || "Failed to process request");
+        const { detail } = await response.json().catch(() => ({}));
+        throw new Error(typeof detail === "string" ? detail : "Could not read that. Try again.");
       }
 
       const result = await response.json();
       setIsLoading(false);
 
-      if (result.extracted_data) {
+      // Only an entry with an id was saved. Anything else gets a message, not a receipt.
+      if (result.ledger_result?.id) {
         setResultData(result);
+      } else if (result.ledger_result?.reason === "no_amount") {
+        setMessage("I couldn't find an amount, so nothing was saved. Try something like “chai 20”.");
       } else {
-        setMessage(result.message || "Transaction saved successfully!");
+        setMessage(result.message || "Nothing was saved. Try again.");
       }
 
       if (result.ledger_result?.reason === "no_payment_method") {
         setMessage(
           <div className="flex flex-col items-center gap-3">
             <span>{result.message}</span>
-            <button
-              onClick={() => router.push("/accounts")}
-              className="px-4 py-2 bg-[#1e3a8a] hover:bg-[#1e40af] text-white rounded-lg text-sm font-medium transition-colors cursor-pointer"
+            <Link
+              href="/accounts"
+              className="rounded-full bg-mustard px-4 py-2 text-sm font-semibold text-ink"
             >
               Add Payment Method
-            </button>
+            </Link>
           </div>,
         );
       }
@@ -151,21 +156,26 @@ export default function ChatPage() {
 
   if (!isLoaded) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-linear-to-br from-black via-gray-900 to-black">
+      <div className="flex min-h-screen items-center justify-center">
         <OrbitalLoader message="Loading..." />
       </div>
     );
   }
 
+  const alertBudget =
+    resultData?.budget_alert && resultData.budget_alert.status !== "ok"
+      ? resultData.budget_alert
+      : null;
+
   return (
-    <div className="min-h-screen flex flex-col font-sans bg-linear-to-br from-black via-gray-900 to-black">
+    <div className="min-h-screen flex flex-col">
       <main className="flex-1 px-4 py-16 mt-16">
         <div className="w-full max-w-2xl mx-auto space-y-8">
           <div className="text-center mb-12">
-            <h1 className="text-[32px] md:text-[40px] leading-tight text-white mb-3 font-normal">
+            <h1 className="display text-[34px] md:text-[48px] text-cream mb-3">
               Your AI Financial Assistant
             </h1>
-            <p className="text-[15px] text-gray-400">
+            <p className="text-base text-cream-soft">
               Upload receipts, record voice notes, or simply type to track your
               expenses. Let AI handle the rest.
             </p>
@@ -175,267 +185,162 @@ export default function ChatPage() {
             <PromptInputBox
               onSend={handleSendMessage}
               isLoading={isLoading}
-              placeholder="Upload a receipt, record audio, or type your expense..."
+              placeholder="Type, snap or say what you spent"
             />
           </div>
 
           {isLoading && !message && !resultData && (
             <div className="w-full mt-4">
-              <SeamlessLoader steps={steps} interval={3200} />
+              <OrbitalLoader steps={steps} />
             </div>
           )}
 
           {message && !resultData && (
-            <div className="text-center animate-fadeIn">
-              <div className="inline-flex items-center gap-3 px-5 py-3 rounded-2xl bg-white/5 border border-white/10 text-white backdrop-blur-sm shadow-lg">
+            <div role="status" className="text-center animate-in fade-in slide-in-from-bottom-2 motion-reduce:animate-none">
+              <div className="inline-flex items-center gap-3 rounded-2xl border border-night-line bg-night-raised px-5 py-3 text-cream">
                 <div>{message}</div>
               </div>
             </div>
           )}
 
           {resultData && resultData.extracted_data && (
-            <div className="w-full animate-slideUp">
-              <div className="bg-white/5 border border-white/10 rounded-2xl overflow-hidden backdrop-blur-sm shadow-lg">
-                <div className="bg-linear-to-r from-[#0d9488] to-[#0f766e] p-5 text-white">
-                  <div className="flex items-start justify-between">
-                    <div className="flex-1">
-                      <div className="text-sm mb-2">Transaction Recorded</div>
-                      <div className="text-xs opacity-90">
-                        <span className="capitalize">
-                          {resultData.extracted_data.payment_method ||
-                            "unknown"}
-                        </span>
-                        {resultData.extracted_data.payment_provider && (
-                          <span>
-                            {" "}
-                            • {resultData.extracted_data.payment_provider}
-                          </span>
-                        )}
-                        <span className="block mt-1 capitalize opacity-75">
-                          {resultData.extracted_data.cash_flow || "expense"}
-                        </span>
-                      </div>
+            <div className="w-full animate-in fade-in slide-in-from-bottom-4 duration-300 motion-reduce:animate-none">
+              <div className="rounded-2xl border border-night-line bg-night-raised">
+                <div className="flex items-start justify-between gap-4 rounded-t-[15px] bg-receipt p-5 font-mono text-ink">
+                  <div>
+                    <div className="text-sm font-bold mb-2">Transaction recorded</div>
+                    <div className="text-xs text-ink-soft">
+                      <span className="capitalize">
+                        {resultData.extracted_data.payment_method || "unknown"}
+                      </span>
+                      {resultData.extracted_data.payment_provider && (
+                        <span> • {resultData.extracted_data.payment_provider}</span>
+                      )}
+                      <span className="block mt-1 capitalize">
+                        {resultData.extracted_data.cash_flow || "expense"}
+                      </span>
                     </div>
-                    <div className="text-right">
-                      <div className="text-3xl font-semibold">
-                        ₹{resultData.extracted_data.amount}
-                      </div>
-                    </div>
+                  </div>
+                  <div className="tnum text-3xl font-bold">
+                    ₹{resultData.extracted_data.amount?.toLocaleString("en-IN")}
                   </div>
                 </div>
 
                 <div className="p-5 space-y-4">
+                  {alertBudget && (
+                    <p className={`font-semibold ${alertBudget.status === "over" ? "text-tomato-lift" : "text-mustard"}`}>
+                      {budgetLine(alertBudget)}
+                    </p>
+                  )}
+
                   {resultData.extracted_data.merchant && (
-                    <div className="flex items-center gap-3 p-3 bg-white/5 rounded-2xl border border-white/10">
-                      <div className="text-xs text-gray-400 uppercase tracking-wide min-w-15">
-                        Merchant
-                      </div>
-                      <div className="text-sm font-medium text-white">
+                    <div className="flex items-center gap-3 p-3 rounded-2xl border border-night-line">
+                      <div className="text-sm text-cream-soft min-w-20">Merchant</div>
+                      <div className="text-sm font-semibold text-cream">
                         {resultData.extracted_data.merchant}
                       </div>
                     </div>
                   )}
 
-                  <div className="border border-white/10 rounded-2xl p-4">
+                  <div className="border border-night-line rounded-2xl p-4">
                     <div className="flex items-center justify-between mb-3">
                       <div>
-                        <div className="text-xs text-gray-400 uppercase tracking-wide mb-1">
-                          Category
-                        </div>
-                        <div className="text-base font-medium text-white capitalize">
-                          {resultData.extracted_data.category || "unknown"}
+                        <div className="text-sm text-cream-soft mb-1">Category</div>
+                        <div className="text-base font-semibold text-cream">
+                          {categoryName(resultData.extracted_data.category || "unknown")}
                         </div>
                       </div>
                       {resultData.ledger_result?.id && (
                         <div className="text-right">
-                          <div className="text-xs text-gray-400">
-                            Journal ID
-                          </div>
-                          <div className="text-sm font-mono text-gray-300">
+                          <div className="text-sm text-cream-soft">Journal ID</div>
+                          <div className="tnum text-sm font-mono text-cream">
                             #{resultData.ledger_result.id}
                           </div>
                         </div>
                       )}
                     </div>
 
-                    <div className="text-xs text-gray-400 pt-3 border-t border-white/10">
-                      Wrong category?{" "}
-                      <button
-                        onClick={() =>
-                          alert("Change category feature coming soon!")
+                    {resultData.ledger_result?.id && (
+                      <CategoryPicker
+                        key={resultData.ledger_result.id}
+                        transactionId={resultData.ledger_result.id}
+                        category={resultData.extracted_data.category}
+                        onChanged={(id, category) =>
+                          setResultData((prev) =>
+                            prev?.ledger_result?.id === id
+                              ? {
+                                  ...prev,
+                                  // The alert described the old category.
+                                  budget_alert: null,
+                                  extracted_data: { ...prev.extracted_data, category },
+                                }
+                              : prev,
+                          )
                         }
-                        className="text-gray-300 hover:text-white hover:underline cursor-pointer"
-                      >
-                        Change it
-                      </button>
-                    </div>
+                      />
+                    )}
                   </div>
 
                   <details className="group">
-                    <summary className="flex items-center justify-between cursor-pointer p-3 rounded-2xl hover:bg-white/5 transition-colors">
-                      <span className="text-sm text-gray-400">
-                        Technical Details
-                      </span>
-                      <svg
-                        className="w-4 h-4 text-gray-400 transition-transform group-open:rotate-180"
-                        fill="none"
-                        viewBox="0 0 24 24"
-                        stroke="currentColor"
-                      >
-                        <path
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          strokeWidth={2}
-                          d="M19 9l-7 7-7-7"
-                        />
-                      </svg>
+                    <summary className="flex items-center justify-between cursor-pointer p-3 rounded-2xl hover:bg-cream/5 transition-colors">
+                      <span className="text-sm text-cream-soft">Technical Details</span>
+                      <ChevronDown className="size-4 text-cream-soft transition-transform group-open:rotate-180" />
                     </summary>
-                    <div className="mt-2 p-4 bg-white/5 rounded-2xl border border-white/10">
+                    <div className="mt-2 p-4 rounded-2xl border border-night-line">
                       <div className="grid grid-cols-2 gap-3 text-xs">
-                        <div>
-                          <div className="text-gray-400 mb-1">
-                            Amount Source
+                        {[
+                          ["Amount Source", resultData.extracted_data.amount_source || "llm"],
+                          ["UPI Evidence", resultData.extracted_data.payment_method === "upi" ? "Yes" : "No"],
+                          ["Provider", resultData.extracted_data.payment_provider || "None"],
+                          ["Bank Account", resultData.extracted_data.bank_account || "None"],
+                        ].map(([label, value]) => (
+                          <div key={label}>
+                            <div className="text-cream-soft mb-1">{label}</div>
+                            <div className="text-cream font-mono">{value}</div>
                           </div>
-                          <div className="text-white font-mono">
-                            {resultData.extracted_data.amount_source || "llm"}
-                          </div>
-                        </div>
-                        <div>
-                          <div className="text-gray-400 mb-1">UPI Evidence</div>
-                          <div className="text-white font-mono">
-                            {resultData.extracted_data.payment_method === "upi"
-                              ? "Yes"
-                              : "No"}
-                          </div>
-                        </div>
-                        <div>
-                          <div className="text-gray-400 mb-1">Provider</div>
-                          <div className="text-white font-mono">
-                            {resultData.extracted_data.payment_provider ||
-                              "None"}
-                          </div>
-                        </div>
-                        <div>
-                          <div className="text-gray-400 mb-1">Bank Account</div>
-                          <div className="text-white font-mono">
-                            {resultData.extracted_data.bank_account || "None"}
-                          </div>
-                        </div>
+                        ))}
                       </div>
                     </div>
                   </details>
                 </div>
 
-                <div className="bg-white/5 px-5 py-3 border-t border-white/10">
-                  <div className="flex items-center justify-between text-xs text-gray-400">
-                    <span>Saved successfully</span>
-                    <button
-                      onClick={() => router.push("/transactions")}
-                      className="text-gray-300 hover:text-white hover:underline cursor-pointer"
-                    >
-                      View all transactions →
-                    </button>
-                  </div>
+                <div className="flex items-center justify-between gap-3 px-5 py-3 border-t border-night-line text-sm text-cream-soft">
+                  <span>Saved successfully</span>
+                  <Link href="/transactions" className="text-cream hover:underline">
+                    View all transactions →
+                  </Link>
                 </div>
               </div>
             </div>
           )}
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-8">
-            <button
-              onClick={() => router.push("/accounts")}
-              className="group p-6 rounded-2xl bg-white/5 border border-white/10 hover:border-white/20 hover:bg-white/[0.07] transition-all duration-300 text-left cursor-pointer backdrop-blur-sm shadow-lg"
-            >
-              <div className="flex flex-col gap-2">
-                <h3 className="text-lg font-semibold text-white">
-                  Add Payment Method
-                </h3>
-                <p className="text-sm text-gray-400">
-                  Connect your bank, card, or wallet
-                </p>
-              </div>
-            </button>
-
-            <button
-              onClick={() => router.push("/reports")}
-              className="group p-6 rounded-2xl bg-white/5 border border-white/10 hover:border-white/20 hover:bg-white/[0.07] transition-all duration-300 text-left cursor-pointer backdrop-blur-sm shadow-lg"
-            >
-              <div className="flex flex-col gap-2">
-                <h3 className="text-lg font-semibold text-white">
-                  View Reports
-                </h3>
-                <p className="text-sm text-gray-400">
-                  See your spending insights
-                </p>
-              </div>
-            </button>
-
-            <button
-              onClick={() => router.push("/transactions")}
-              className="group p-6 rounded-2xl bg-white/5 border border-white/10 hover:border-white/20 hover:bg-white/[0.07] transition-all duration-300 text-left cursor-pointer backdrop-blur-sm shadow-lg"
-            >
-              <div className="flex flex-col gap-2">
-                <h3 className="text-lg font-semibold text-white">
-                  All Transactions
-                </h3>
-                <p className="text-sm text-gray-400">
-                  View your complete history
-                </p>
-              </div>
-            </button>
+            {[
+              { href: "/accounts", title: "Add Payment Method", line: "Connect your bank, card, or wallet" },
+              { href: "/reports", title: "View Reports", line: "See your spending insights" },
+              { href: "/transactions", title: "All Transactions", line: "View your complete history" },
+            ].map((card) => (
+              <Link
+                key={card.href}
+                href={card.href}
+                className="rounded-2xl border border-night-line bg-night-raised p-6 transition-[transform,border-color] duration-150 hover:border-cream/40 active:scale-[0.97]"
+              >
+                <h3 className="text-lg font-semibold text-cream mb-2">{card.title}</h3>
+                <p className="text-sm text-cream-soft">{card.line}</p>
+              </Link>
+            ))}
           </div>
 
           <div className="flex flex-wrap items-center justify-center gap-3 pt-12 pb-4">
-            <div className="px-4 py-2 rounded-full bg-white/5 border border-white/10 text-xs text-gray-300">
-              Image Recognition
-            </div>
-            <div className="px-4 py-2 rounded-full bg-white/5 border border-white/10 text-xs text-gray-300">
-              Voice Input
-            </div>
-            <div className="px-4 py-2 rounded-full bg-white/5 border border-white/10 text-xs text-gray-300">
-              AI Categorization
-            </div>
-            <div className="px-4 py-2 rounded-full bg-white/5 border border-white/10 text-xs text-gray-300">
-              Smart Analytics
-            </div>
+            {["Image Recognition", "Voice Input", "AI Categorization", "Smart Analytics"].map((label) => (
+              <div key={label} className="rounded-full border border-night-line px-4 py-2 text-xs text-cream-soft">
+                {label}
+              </div>
+            ))}
           </div>
         </div>
       </main>
 
-      <footer className="w-full px-6 py-6 text-center text-sm text-gray-400 border-t border-white/10">
-        Powered by AI • Secure & Private
-      </footer>
-
-      <style jsx>{`
-        @keyframes fadeIn {
-          from {
-            opacity: 0;
-            transform: translateY(10px);
-          }
-          to {
-            opacity: 1;
-            transform: translateY(0);
-          }
-        }
-
-        @keyframes slideUp {
-          from {
-            opacity: 0;
-            transform: translateY(20px);
-          }
-          to {
-            opacity: 1;
-            transform: translateY(0);
-          }
-        }
-
-        .animate-fadeIn {
-          animation: fadeIn 0.3s ease-out;
-        }
-        .animate-slideUp {
-          animation: slideUp 0.4s ease-out;
-        }
-      `}</style>
     </div>
   );
 }

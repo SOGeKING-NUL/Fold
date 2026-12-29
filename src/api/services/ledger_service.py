@@ -1,8 +1,14 @@
-from datetime import datetime
+import csv
+import io
+import math
+from calendar import monthrange
+from datetime import datetime, timedelta
 from typing import Literal
 import logging
 
 from api.config import get_settings
+from api.db.connection import get_db_connection
+from api.schemas import CATEGORIES, TransactionPatch
 from api.repositories.ledger_repository import (
     get_or_create_account,
     get_account_by_name,
@@ -13,11 +19,25 @@ from api.repositories.ledger_repository import (
     get_default_account_for_type,
     get_account_by_id,
     create_transaction,
+    create_account as repo_create_account,
+    update_account as repo_update_account,
+    add_funds as repo_add_funds,
+    delete_account,
     create_payment_profile,
     list_payment_profiles as repo_list_payment_profiles,
     get_report_window_summary,
     get_breakdown,
+    get_daily_trend,
+    get_budget_spend,
+    upsert_budget,
+    delete_budget as repo_delete_budget,
     get_transactions as repo_get_transactions,
+    count_transactions,
+    update_transaction as repo_update_transaction,
+    delete_transaction,
+    last_days,
+    today_ist,
+    IST,
     reassign_expense_category as repo_reassign_expense_category,
 )
 from api.repositories.user_repository import (
@@ -30,6 +50,8 @@ _logger = logging.getLogger(__name__)
 
 
 def _to_minor(amount: float) -> int:
+    if not math.isfinite(amount):
+        raise ValueError("Amount must be a number")
     amount_minor = int(round(amount * 100))
     if amount_minor <= 0:
         raise ValueError("Amount must be positive")
@@ -42,48 +64,83 @@ def _to_minor(amount: float) -> int:
     return amount_minor
 
 
-def upsert_account(
+def _aware(when: datetime) -> datetime:
+    """A time without an offset is IST. Far-off years are refused: they break reading rows back."""
+    if not 1900 <= when.year <= 2200:
+        raise ValueError("The date must be between 1900 and 2200.")
+    return when if when.tzinfo else when.replace(tzinfo=IST)
+
+
+def _parse_when(occurred_at: str | None) -> datetime | None:
+    if not occurred_at:
+        return None
+    try:
+        when = datetime.fromisoformat(occurred_at)
+    except ValueError:
+        raise ValueError("occurred_at must be an ISO date or time.") from None
+    return _aware(when)
+
+
+def _account_details(account_type: str, institution_name: str | None, account_number_last4: str | None) -> tuple:
+    """(institution, last4) as stored: cash has no last four digits."""
+    if account_type == "cash":
+        return institution_name or "Cash", None
+    return institution_name, account_number_last4
+
+
+def create_account(
     user_ref: str,
     name: str,
     account_type: Literal["cash", "bank", "credit"],
     institution_name: str | None = None,
     account_number_last4: str | None = None,
+    opening_balance: float | None = None,
 ) -> dict:
-    user = get_or_create_user_from_clerk(user_ref)
-    account_last4 = account_number_last4
-    
-    # For cash wallets, institution and last4 are optional
-    if account_type == "cash":
-        account_last4 = None
-        institution = institution_name or "Cash"
-    else:
-        institution = institution_name
-        if account_last4 is not None:
-            account_last4 = "".join(ch for ch in account_last4 if ch.isdigit())
-            if len(account_last4) != 4:
-                raise ValueError("account_number_last4 must contain exactly 4 digits")
-    
-    account = get_or_create_account(
-        user_id=int(user["id"]),
-        name=name,
-        account_type=account_type,
-        institution_name=institution,
-        account_number_last4=account_last4,
+    get_or_create_user_from_clerk(user_ref)
+    opening = 0
+    if opening_balance:
+        opening = _to_minor(abs(opening_balance))
+        if opening_balance < 0:
+            if account_type != "credit":
+                raise ValueError("Only a credit account can start below zero.")
+            opening = -opening
+    return repo_create_account(
+        user_ref, name, account_type,
+        *_account_details(account_type, institution_name, account_number_last4),
+        opening_minor=opening,
     )
-    # If this is the first account, make it default
-    if not user.get("default_account_id"):
-        set_user_default_account(user_ref, account["id"])
-        
-    return account
+
+
+def update_account(
+    user_ref: str,
+    account_name: str,
+    name: str,
+    account_type: Literal["cash", "bank", "credit"],
+    institution_name: str | None,
+    account_number_last4: str | None,
+    balance: int,
+) -> dict | None:
+    """balance is in paise."""
+    if balance < 0 and account_type != "credit":
+        raise ValueError(f"A {account_type} account can't have a balance below zero.")
+    return repo_update_account(
+        user_ref, account_name, name, account_type,
+        *_account_details(account_type, institution_name, account_number_last4),
+        balance_minor=balance,
+    )
+
+
+def add_funds(user_ref: str, account_name: str, amount_minor: int) -> dict | None:
+    row = repo_add_funds(user_ref, account_name, _to_minor(amount_minor / 100))
+    return serialize_transaction(row) if row else None
 
 
 def ensure_cash_wallet_account(user_ref: str) -> dict:
-    return upsert_account(
-        user_ref=user_ref,
-        name="Physical Cash",
-        account_type="cash",
-        institution_name="Cash",
-    )
+    user = get_or_create_user_from_clerk(user_ref)
+    account = get_or_create_account(int(user["id"]), "Physical Cash", "cash", "Cash")
+    if not user.get("default_account_id"):
+        set_user_default_account(user_ref, account["id"])
+    return account
 
 
 def set_primary_funding_account(user_ref: str, account_name: str) -> dict:
@@ -154,6 +211,7 @@ def post_expense(
     bank_hint: str | None = None,
 ) -> dict:
     amount_minor = _to_minor(amount)
+    when = _parse_when(occurred_at)
     user = get_user_by_clerk_id(user_ref)
     if not user:
         raise ValueError("User not found")
@@ -252,6 +310,7 @@ def post_expense(
         to_account_id=None,
         payment_profile_id=payment_profile_id,
         source=source,
+        occurred_at=when,
     )
     
     txn["_resolution_method"] = resolved_method
@@ -273,6 +332,7 @@ def post_income(
     payment_method: str | None = None,
 ) -> dict:
     amount_minor = _to_minor(amount)
+    when = _parse_when(occurred_at)
     user = get_user_by_clerk_id(user_ref)
     if not user:
         raise ValueError("User not found")
@@ -299,6 +359,7 @@ def post_income(
         to_account_id=None,
         payment_profile_id=None,
         source=source,
+        occurred_at=when,
     )
     return txn
 
@@ -314,6 +375,7 @@ def post_transfer(
     occurred_at: str | None = None,
 ) -> dict:
     amount_minor = _to_minor(amount)
+    when = _parse_when(occurred_at)
     user = get_user_by_clerk_id(user_ref)
     if not user:
         raise ValueError("User not found")
@@ -334,6 +396,7 @@ def post_transfer(
         to_account_id=to_acc["id"],
         payment_profile_id=None,
         source=source,
+        occurred_at=when,
     )
     return txn
 
@@ -347,6 +410,7 @@ def post_opening_balance(
     occurred_at: str | None = None,
 ) -> dict:
     amount_minor = _to_minor(amount)
+    when = _parse_when(occurred_at)
     user = get_user_by_clerk_id(user_ref)
     if not user:
         raise ValueError("User not found")
@@ -365,6 +429,7 @@ def post_opening_balance(
         to_account_id=None,
         payment_profile_id=None,
         source=source,
+        occurred_at=when,
     )
     return txn
 
@@ -396,65 +461,187 @@ def list_payment_profiles(user_ref: str) -> list[dict]:
 
 
 def get_weekly_report(user_ref: str) -> dict:
-    summary = get_report_window_summary(user_ref, days=7)
+    summary = get_report_window_summary(user_ref, *last_days(7))
     return {
         "period": "weekly",
         "window_days": 7,
-        "income_minor": int(summary["income_minor"]),
-        "expense_minor": int(summary["expense_minor"]),
-        "net_cashflow_minor": int(summary["income_minor"]) - int(summary["expense_minor"]),
+        "income_minor": summary["income_minor"],
+        "expense_minor": summary["expense_minor"],
+        "net_cashflow_minor": summary["income_minor"] - summary["expense_minor"],
     }
 
 
 def get_monthly_report(user_ref: str) -> dict:
-    now = datetime.utcnow()
-    days_in_scope = max(1, now.day)
-    summary = get_report_window_summary(user_ref, days=days_in_scope)
+    today = today_ist()
+    summary = get_report_window_summary(user_ref, today.replace(day=1), today)
     return {
         "period": "monthly",
-        "month": now.strftime("%Y-%m"),
-        "income_minor": int(summary["income_minor"]),
-        "expense_minor": int(summary["expense_minor"]),
-        "net_cashflow_minor": int(summary["income_minor"]) - int(summary["expense_minor"]),
+        "month": today.strftime("%Y-%m"),
+        "income_minor": summary["income_minor"],
+        "expense_minor": summary["expense_minor"],
+        "net_cashflow_minor": summary["income_minor"] - summary["expense_minor"],
     }
 
 
-def get_enriched_period_report(user_ref: str, mode: Literal["weekly", "monthly"]) -> dict:
-    now = datetime.utcnow()
-    if mode == "weekly":
-        days = 7
-        title = "Weekly report"
-        range_hint = f"Rolling {days}-day window ending {now.strftime('%d %b %Y, %H:%M')} UTC."
+def _with_status(row: dict) -> dict:
+    spent, limit = row["spent_minor"], row["limit_minor"]
+    status = "over" if spent > limit else "near" if spent * 100 >= limit * 80 else "ok"
+    return {**row, "status": status}
+
+
+def get_budgets(user_ref: str, category: str | None = None, conn=None) -> list[dict]:
+    """Budgets with this IST calendar month's spending."""
+    first = today_ist().replace(day=1)
+    last = first.replace(day=monthrange(first.year, first.month)[1])
+    return [_with_status(r) for r in get_budget_spend(user_ref, first, last, category, conn=conn)]
+
+
+def set_budget(user_ref: str, category: str, limit_minor: int) -> dict:
+    _check_category(category)
+    upsert_budget(user_ref, category, limit_minor)
+    return get_budgets(user_ref, category)[0]
+
+
+def delete_budget(user_ref: str, category: str) -> bool:
+    return repo_delete_budget(user_ref, category)
+
+
+def budget_alert(user_ref: str, category: str | None) -> dict | None:
+    """The category's budget if it is near or over. Never raises: the expense is already saved."""
+    if not category:
+        return None
+    try:
+        budgets = get_budgets(user_ref, category)
+    except Exception:
+        _logger.exception("Budget check failed")
+        return None
+    return next((b for b in budgets if b["status"] != "ok"), None)
+
+
+def _check_category(category: str) -> None:
+    if category not in CATEGORIES:
+        raise ValueError(f"Category must be one of: {', '.join(CATEGORIES)}.")
+
+
+def serialize_transaction(row: dict) -> dict:
+    """JSON-safe copy of a transaction row."""
+    out = {k: v.isoformat() if hasattr(v, "isoformat") else v for k, v in row.items()}
+    out["description"] = out.get("description") or ""
+    return out
+
+
+def get_dashboard(user_ref: str, period: Literal["weekly", "monthly", "quarterly"]) -> dict:
+    today = today_ist()
+    if period == "monthly":
+        first = today.replace(day=1)
+        prev_month_end = first - timedelta(days=1)
+        prev_first = prev_month_end.replace(day=1)
+        prev_last = prev_first.replace(day=min(today.day, prev_month_end.day))
+        # The trend line shows all of last month.
+        prev_trend_last = prev_month_end
+        label = f"{today.strftime('%B %Y')} (month to date)"
     else:
-        days = max(1, now.day)
-        title = f"Monthly report · {now.strftime('%B %Y')}"
-        range_hint = f"Rolling {days}-day window ending {now.strftime('%d %b %Y, %H:%M')} UTC."
+        days = 7 if period == "weekly" else 90
+        first, _ = last_days(days)
+        prev_last = first - timedelta(days=1)
+        prev_first = prev_last - timedelta(days=days - 1)
+        prev_trend_last = prev_last
+        label = f"Last {days} days"
 
-    summary = get_report_window_summary(user_ref, days=days)
-    income = int(summary["income_minor"])
-    expense = int(summary["expense_minor"])
-    net = income - expense
+    with get_db_connection() as conn:
+        def summary(a, b):
+            row = get_report_window_summary(user_ref, a, b, conn=conn)
+            return {**row, "net_cashflow_minor": row["income_minor"] - row["expense_minor"]}
 
-    by_category = get_breakdown(user_ref, days=days, group_by="category")
-    by_payment = get_breakdown(user_ref, days=days, group_by="payment_method")
+        def breakdown(group_by, a=first, b=today):
+            return get_breakdown(user_ref, a, b, group_by, conn=conn)
 
-    return {
-        "mode": mode,
-        "title": title,
-        "range_hint": range_hint,
-        "window_days": days,
-        "income_minor": income,
-        "expense_minor": expense,
-        "investment_minor": 0,
-        "net_cashflow_minor": net,
-        "by_category": list(by_category),
-        "by_payment_method": list(by_payment),
-    }
+        previous_by_category = {
+            r["key"]: r["amount_minor"] for r in breakdown("category", prev_first, prev_last)
+        }
+        top = repo_get_transactions(
+            user_ref, limit=5, filters={"type": "expense", "from": first, "to": today},
+            largest_first=True, conn=conn,
+        )
+        return {
+            "period": period,
+            "period_label": label,
+            "window_days": (today - first).days + 1,
+            "summary": summary(first, today),
+            "previous_summary": summary(prev_first, prev_last),
+            "by_category": [
+                {**r, "previous_minor": previous_by_category.get(r["key"], 0)}
+                for r in breakdown("category")
+            ],
+            "by_payment_method": breakdown("payment_method"),
+            "by_account": breakdown("account"),
+            "accounts": repo_list_accounts(user_ref, conn=conn),
+            "daily_trend": get_daily_trend(user_ref, first, today, conn=conn),
+            "previous_daily_trend": get_daily_trend(user_ref, prev_first, prev_trend_last, conn=conn),
+            "top_expenses": [serialize_transaction(t) for t in top],
+            "budgets": get_budgets(user_ref, conn=conn),
+            "recent_transactions": [
+                serialize_transaction(t) for t in repo_get_transactions(user_ref, limit=20, conn=conn)
+            ],
+        }
 
 
 def get_transactions(user_ref: str, limit: int = 50, offset: int = 0) -> dict:
     rows = repo_get_transactions(user_ref, limit=limit, offset=offset)
     return {"limit": limit, "offset": offset, "rows": rows}
+
+
+def search_transactions(user_ref: str, limit: int, offset: int, filters: dict) -> dict:
+    with get_db_connection() as conn:
+        rows = repo_get_transactions(user_ref, limit=limit, offset=offset, filters=filters, conn=conn)
+        total = count_transactions(user_ref, filters, conn=conn)
+    return {
+        "transactions": [serialize_transaction(t) for t in rows],
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+    }
+
+
+def _csv_text(value: str | None) -> str:
+    """Stop spreadsheets from running a cell as a formula."""
+    value = value or ""
+    return f"'{value}" if value.startswith(("=", "+", "-", "@", "\t", "\r")) else value
+
+
+def export_transactions_csv(user_ref: str, filters: dict) -> str:
+    out = io.StringIO()
+    out.write("\ufeff")  # BOM, so Excel reads the file as UTF-8
+    writer = csv.writer(out)
+    writer.writerow(["Date", "Time", "Type", "Category", "Description", "Account", "Paid with", "Amount"])
+    for t in repo_get_transactions(user_ref, limit=None, filters=filters):
+        when = t["occurred_at"].astimezone(IST)
+        account = t["account_name"]
+        if t["to_account_name"]:
+            account = f"{account or ''} → {t['to_account_name']}"
+        writer.writerow([
+            when.strftime("%Y-%m-%d"),
+            when.strftime("%H:%M"),
+            t["type"],
+            _csv_text(t["category"]),
+            _csv_text(t["description"]),
+            _csv_text(account),
+            _csv_text(t["payment_provider"]),
+            f"{t['amount'] / 100:.2f}",
+        ])
+    return out.getvalue()
+
+
+def update_transaction(user_ref: str, transaction_id: int, patch: TransactionPatch) -> dict | None:
+    changes = patch.model_dump(exclude_none=True)
+    if "category" in changes:
+        _check_category(changes["category"])
+    if "amount_minor" in changes:
+        changes["amount"] = _to_minor(changes.pop("amount_minor") / 100)
+    if "occurred_at" in changes:
+        changes["occurred_at"] = _aware(changes["occurred_at"])
+    row = repo_update_transaction(user_ref, transaction_id, changes)
+    return serialize_transaction(row) if row else None
 
 
 def reassign_expense_category(user_ref: str, journal_id: int, new_category: str) -> dict:

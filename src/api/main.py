@@ -36,7 +36,8 @@ from api.routes import router
 from api.controllers.ledger_controller import router as ledger_router
 from api.controllers.web_controller import router as web_router
 from api.controllers.extraction_controller import router as extraction_router
-from api.db.connection import run_migrations
+from api.controllers.import_controller import router as import_router
+from api.db.connection import close_pool, run_migrations
 
 _logger = logging.getLogger(__name__)
 
@@ -66,6 +67,7 @@ app.include_router(router)
 app.include_router(ledger_router)
 app.include_router(web_router)
 app.include_router(extraction_router)
+app.include_router(import_router)
 
 
 @app.on_event("startup")
@@ -80,6 +82,11 @@ def startup_event():
     for route in app.routes:
         if hasattr(route, 'path'):
             _logger.info(f"  {route.path} - {route.name if hasattr(route, 'name') else 'unnamed'}")
+
+
+@app.on_event("shutdown")
+def shutdown_event():
+    close_pool()
 
 
 # ─── Health Check ────────────────────────────────────────────────────────

@@ -1,11 +1,20 @@
 export function formatINR(minor: number): string {
-  const rupees = minor / 100;
   return new Intl.NumberFormat("en-IN", {
     style: "currency",
     currency: "INR",
-    minimumFractionDigits: 0,
+    // paise only when there are some, and then always both digits
+    minimumFractionDigits: minor % 100 ? 2 : 0,
     maximumFractionDigits: 2,
-  }).format(rupees);
+  }).format(minor / 100);
+}
+
+/** Short axis labels. Intl's en-IN compact writes thousands as "T", so do it by hand. */
+export function formatINRShort(minor: number): string {
+  const r = minor / 100;
+  if (r >= 1e7) return `₹${+(r / 1e7).toFixed(1)}Cr`;
+  if (r >= 1e5) return `₹${+(r / 1e5).toFixed(1)}L`;
+  if (r >= 1e3) return `₹${+(r / 1e3).toFixed(1)}k`;
+  return `₹${Math.round(r)}`;
 }
 
 export function formatDate(iso: string): string {
@@ -27,104 +36,27 @@ export function formatDateTime(iso: string): string {
   });
 }
 
-// Consistent color scheme based on transaction type
-const TYPE_COLORS: Record<string, string> = {
-  expense: "#ef4444",      // red for expenses
-  income: "#22c55e",       // green for income
-  transfer: "#3b82f6",     // blue for transfers
-  investment: "#8b5cf6",   // purple for investments
-  opening_balance: "#6b7280", // gray for opening balance
-};
-
-// Category color palette - distinct colors for each spending category
-const CATEGORY_COLORS: Record<string, string> = {
-  // Food & Dining
-  food: "#f59e0b",           // amber
-  dining: "#f59e0b",         // amber
-  restaurant: "#f59e0b",     // amber
-  groceries: "#84cc16",      // lime
-  
-  // Shopping
-  shopping: "#ec4899",       // pink
-  retail: "#ec4899",         // pink
-  clothing: "#ec4899",       // pink
-  
-  // Transportation
-  travel: "#3b82f6",         // blue
-  transport: "#3b82f6",      // blue
-  fuel: "#0ea5e9",           // sky blue
-  
-  // Entertainment
-  entertainment: "#8b5cf6",  // purple
-  ent: "#8b5cf6",            // purple (short form)
-  movies: "#8b5cf6",         // purple
-  games: "#a855f7",          // purple-500
-  
-  // Utilities & Bills
-  utilities: "#6b7280",      // gray
-  bills: "#6b7280",          // gray
-  electricity: "#6b7280",    // gray
-  water: "#6b7280",          // gray
-  
-  // Health & Fitness
-  health: "#10b981",         // emerald
-  healthcare: "#10b981",     // emerald
-  fitness: "#10b981",        // emerald
-  medical: "#10b981",        // emerald
-  
-  // Investment & Savings
-  investment: "#8b5cf6",     // purple
-  savings: "#8b5cf6",        // purple
-  emi: "#ef4444",            // red (EMI/loan payments)
-  
-  // Friends & Social
-  friends: "#f97316",        // orange
-  social: "#f97316",         // orange
-  
-  // Education
-  education: "#06b6d4",      // cyan
-  books: "#06b6d4",          // cyan
-  
-  // Other
-  other: "#64748b",          // slate
-  miscellaneous: "#64748b",  // slate
-  expense: "#ef4444",        // red (fallback)
+// Categorical set for the night surface, checked with the dataviz validator
+// (dark, #1a2446, in this order). Always shown next to a name.
+const COLORS: Record<string, string> = {
+  food: "#c98500",
+  travel: "#d95589",
+  shopping: "#3987e5",
+  entertainment: "#1fa06a",
+  healthcare: "#8b7cf0",
+  education: "#7f9e2c",
+  utilities: "#2a9fb0",
+  emi: "#d8574a",
+  investment: "#b668c9",
+  friends: "#d9632f",
+  // transaction types, for rows that have no category
+  expense: "#d8574a",
+  income: "#1fa06a",
+  transfer: "#3987e5",
 };
 
 export function categoryColor(key: string | null | undefined): string {
-  if (!key) return "#6b7280";
-  const normalized = key.toLowerCase().trim();
-  
-  // Check category colors first
-  if (CATEGORY_COLORS[normalized]) {
-    return CATEGORY_COLORS[normalized];
-  }
-  
-  // Fallback to type colors
-  if (TYPE_COLORS[normalized]) {
-    return TYPE_COLORS[normalized];
-  }
-  
-  // Generate a consistent color based on the string hash for unknown categories
-  let hash = 0;
-  for (let i = 0; i < normalized.length; i++) {
-    hash = normalized.charCodeAt(i) + ((hash << 5) - hash);
-  }
-  
-  const colors = [
-    "#f59e0b", // amber
-    "#ec4899", // pink
-    "#3b82f6", // blue
-    "#8b5cf6", // purple
-    "#10b981", // emerald
-    "#f97316", // orange
-    "#06b6d4", // cyan
-    "#84cc16", // lime
-    "#0ea5e9", // sky
-    "#a855f7", // purple-500
-  ];
-  
-  return colors[Math.abs(hash) % colors.length];
+  return COLORS[key?.toLowerCase().trim() ?? ""] ?? "#8b90a8";
 }
 
 export function capitalize(s: string): string {

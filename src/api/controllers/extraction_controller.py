@@ -24,7 +24,7 @@ if SRC_DIR not in sys.path:
     sys.path.insert(0, SRC_DIR)
 
 from api.middleware.clerk_auth import clerk_auth
-from api.repositories.user_repository import get_or_create_user_from_clerk
+from api.repositories.user_repository import ensure_user
 from api.services import ledger_service
 from nlp.inference import TransactionExtractor
 from api.config import get_settings
@@ -59,6 +59,7 @@ class ExtractionResponse(BaseModel):
     extracted_data: dict
     ledger_result: dict
     message: str
+    budget_alert: dict | None = None  # set when the saved expense's budget is near or over
 
 
 # ─── Auth Dependency ───────────────────────────────────────────────────
@@ -69,7 +70,7 @@ async def get_current_user_info(request: Request) -> dict:
     """
     user_info = await clerk_auth.require_auth(request)
 
-    user = get_or_create_user_from_clerk(
+    user = ensure_user(
         clerk_user_id=user_info["clerk_user_id"],
         email=user_info.get("email"),
         full_name=user_info.get("full_name"),
@@ -80,6 +81,14 @@ async def get_current_user_info(request: Request) -> dict:
         "user_ref": user_info["clerk_user_id"],
         "clerk_user_id": user_info["clerk_user_id"],
     }
+
+
+def _save_expense(**expense) -> dict:
+    """What the ledger rejects, such as too little balance, is the caller's to fix: 400."""
+    try:
+        return ledger_service.serialize_transaction(ledger_service.post_expense(**expense))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -113,7 +122,7 @@ async def extract_and_save_text(
                     message=f"Found {extracted['category']} expense of ₹{extracted['amount']}. Please add a payment method first to save this transaction."
                 )
 
-            ledger_result = ledger_service.post_expense(
+            ledger_result = _save_expense(
                 user_ref=user_ref,
                 source="web_text",
                 description=payload.text[:200],
@@ -132,9 +141,12 @@ async def extract_and_save_text(
             source="text",
             extracted_data=extracted,
             ledger_result=ledger_result,
-            message=message
+            message=message,
+            budget_alert=ledger_service.budget_alert(user_ref, ledger_result.get("category")),
         )
 
+    except HTTPException:
+        raise
     except Exception as e:
         _logger.exception("Text extraction failed")
         raise HTTPException(status_code=500, detail=str(e))
@@ -204,7 +216,7 @@ async def extract_and_save_audio(
                         message=f"Found {extracted['category']} expense of ₹{extracted['amount']}. Please add a payment method first."
                     )
 
-                ledger_result = ledger_service.post_expense(
+                ledger_result = _save_expense(
                     user_ref=user_ref,
                     source="web_audio",
                     description=transcript[:200],
@@ -227,7 +239,8 @@ async def extract_and_save_audio(
                 source="audio",
                 extracted_data=extracted,
                 ledger_result=ledger_result,
-                message=message
+                message=message,
+                budget_alert=ledger_service.budget_alert(user_ref, ledger_result.get("category")),
             )
 
         finally:
@@ -235,6 +248,8 @@ async def extract_and_save_audio(
             if os.path.exists(tmp_path):
                 os.unlink(tmp_path)
 
+    except HTTPException:
+        raise
     except Exception as e:
         _logger.exception("❌ [API] Audio extraction failed")
         raise HTTPException(status_code=500, detail=str(e))
@@ -391,7 +406,7 @@ async def extract_and_save_image(
                         message=f"Found {extracted['category']} expense of ₹{extracted['amount']}. Please add a payment method first to save this transaction."
                     )
 
-                ledger_result = ledger_service.post_expense(
+                ledger_result = _save_expense(
                     user_ref=user_ref,
                     source="web_image",
                     description=f"{extracted['category']} from receipt",
@@ -414,7 +429,8 @@ async def extract_and_save_image(
                 source="image",
                 extracted_data=extracted,
                 ledger_result=ledger_result,
-                message=message
+                message=message,
+                budget_alert=ledger_service.budget_alert(user_ref, ledger_result.get("category")),
             )
 
         finally:
@@ -422,6 +438,8 @@ async def extract_and_save_image(
             if os.path.exists(tmp_path):
                 os.unlink(tmp_path)
 
+    except HTTPException:
+        raise
     except Exception as e:
         _logger.exception("❌ [API] Image extraction failed")
         raise HTTPException(status_code=500, detail=str(e))
