@@ -1,7 +1,7 @@
 import logging
 from functools import lru_cache
 from typing import Optional
-from api.db.connection import get_db_connection
+from api.db.connection import get_read_connection
 
 _logger = logging.getLogger(__name__)
 
@@ -16,7 +16,7 @@ def get_or_create_user_from_clerk(
     Returns user dict with id and clerk_user_id.
     """
     # One statement, so two first requests arriving together cannot both insert.
-    with get_db_connection() as conn:
+    with get_read_connection() as conn:
         row = conn.execute(
             """
             INSERT INTO users (clerk_user_id, email, full_name, avatar_url)
@@ -47,7 +47,7 @@ def ensure_user(
     return get_or_create_user_from_clerk(clerk_user_id, email, full_name, avatar_url)
 
 def get_user_by_clerk_id(clerk_user_id: str) -> Optional[dict]:
-    with get_db_connection() as conn:
+    with get_read_connection() as conn:
         with conn.cursor() as cur:
             cur.execute(
                 """
@@ -70,7 +70,7 @@ def get_user_by_clerk_id(clerk_user_id: str) -> Optional[dict]:
             }
 
 def set_default_account(clerk_user_id: str, account_id: int):
-    with get_db_connection() as conn:
+    with get_read_connection() as conn:
         with conn.cursor() as cur:
             cur.execute(
                 """
@@ -78,4 +78,3 @@ def set_default_account(clerk_user_id: str, account_id: int):
                 """,
                 (account_id, clerk_user_id)
             )
-            conn.commit()

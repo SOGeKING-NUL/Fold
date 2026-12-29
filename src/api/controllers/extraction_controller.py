@@ -17,7 +17,6 @@ import os
 import traceback
 from contextlib import contextmanager
 
-import requests
 from fastapi import APIRouter, UploadFile, File, HTTPException, Request, Depends
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
@@ -25,12 +24,13 @@ from starlette.formparsers import MultiPartParser
 
 from api.config import get_settings
 from api.middleware.clerk_auth import clerk_auth
+from api.repositories.ledger_repository import get_funding_context
 from api.repositories.user_repository import ensure_user
 from api.services import ledger_service
 from nlp.inference import get_extractor
-from nlp.llm_structurer import structure_from_image
-from stt.transcriber import transcribe_audio
 
+# requests, nlp.llm_structurer and stt.transcriber are imported where they are used:
+# only photos and voice notes need them, and every cold start would pay for them.
 _logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/web/extract", tags=["web-extraction"])
@@ -95,6 +95,8 @@ def _generic_500():
 
 def _provider_error(exc: Exception) -> HTTPException:
     """A friendly error for a failed Groq or Sarvam call, with nothing of their reply."""
+    import requests
+
     status = getattr(getattr(exc, "response", None), "status_code", None)
     _logger.warning("Provider call failed: %s status=%s", type(exc).__name__, status)
     if status == 429:
@@ -139,8 +141,8 @@ def _record(user_ref: str, source: str, extracted: dict, description: str,
         ledger_result = {"status": "skipped", "reason": "no_amount"}
         message = no_amount_message
     else:
-        accounts = ledger_service.list_accounts(user_ref)
-        if not any(a.get("account_type") in ("cash", "bank", "credit") for a in accounts):
+        context = get_funding_context(user_ref)  # read once, for this check and the posting
+        if not context or not context["accounts"]:
             return ExtractionResponse(
                 source=source,
                 extracted_data=extracted,
@@ -157,6 +159,7 @@ def _record(user_ref: str, source: str, extracted: dict, description: str,
             payment_method=extracted.get("payment_method"),
             payment_provider=extracted.get("payment_provider"),
             bank_hint=extracted.get("bank_account"),
+            context=context,
         )
         message = f"Saved {extracted['category']} expense of ₹{extracted['amount']}"
 
@@ -195,6 +198,9 @@ def extract_and_save_audio(
 ):
     """Transcribe a voice note, extract the transaction and save it to the ledger."""
     with _generic_500():
+        import requests
+        from stt.transcriber import transcribe_audio
+
         audio = _read_upload(file, "recording")
         settings = get_settings()
         if not (settings.sarvam_api_key or settings.groq_api_key):
@@ -232,6 +238,9 @@ def extract_and_save_image(
 ):
     """Read a receipt or payment screenshot and save it to the ledger."""
     with _generic_500():
+        import requests
+        from nlp.llm_structurer import structure_from_image
+
         image = _read_upload(file, "photo")
         mime_type = _image_type(image)
         if not mime_type:

@@ -252,6 +252,15 @@ def test_write_after_read_on_the_same_connection_still_rolls_back(monkeypatch):
             assert conn.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 0
 
 
+def test_a_failed_batch_of_reads_leaves_the_connection_usable(monkeypatch):
+    url = connection._get_cached_settings().database_url
+    with ConnectionPool(url, min_size=1, max_size=1, configure=connection._mark_used, open=True) as one:
+        monkeypatch.setattr(connection, "_pool", one)
+        with pytest.raises(psycopg.errors.DivisionByZero):
+            repo.fetch_together(("SELECT 1/0", ()), ("SELECT 2", ()))
+        assert repo.fetch_together(("SELECT 1 AS a", ()), ("SELECT 2 AS b", ())) == [[{"a": 1}], [{"b": 2}]]
+
+
 # ── Accounts ───────────────────────────────────────────────────────────
 
 ACCOUNTS = f"{LEDGER}/accounts"
@@ -444,8 +453,8 @@ def test_bank_hint_matches_whole_words_and_does_not_guess(hint, accounts, expect
     for entry in accounts:
         name, institution = entry if isinstance(entry, tuple) else (entry, None)
         ledger_service.create_account(ME, name, "bank", institution)
-    user = user_repository.get_user_by_clerk_id(ME)
-    found = ledger_service._find_account_by_hint(user["id"], hint, user["default_account_id"])
+    context = repo.get_funding_context(ME)
+    found = ledger_service._find_account_by_hint(context["accounts"], hint, context["default_account_id"])
     assert (found and found["name"]) == expected
 
 
@@ -760,17 +769,43 @@ def test_dashboard_shape_and_windows(client):
     assert month["window_days"] == len(month["daily_trend"]) == today.day
 
 
-def test_schema_upgrade_is_additive_and_repeatable(client):
+@pytest.mark.parametrize("missing", [
+    ["ALTER TABLE transactions DROP COLUMN affects_balance"],
+    ["DROP TABLE budgets"],
+    ["ALTER TABLE transactions DROP COLUMN affects_balance", "DROP TABLE budgets"],
+])
+def test_schema_upgrade_is_additive_and_repeatable(client, missing):
     bank = account()
     txn = spend(100)
     with get_db_connection() as conn:
-        conn.execute("ALTER TABLE transactions DROP COLUMN affects_balance")
-        conn.execute("DROP TABLE budgets")
+        for statement in missing:
+            conn.execute(statement)
     ensure_schema()
     ensure_schema()
     assert client.get(f"{WEB}/transactions?type=expense").json()["transactions"][0]["affects_balance"] is True
     assert client.delete(f"{WEB}/transactions/{txn}").status_code == 200
     assert balance(bank) == 100000
+
+
+def test_schema_is_built_on_an_empty_database_and_then_left_alone(monkeypatch):
+    url = connection._get_cached_settings().database_url
+    empty = psycopg.conninfo.make_conninfo(url, dbname="fold_empty_schema")
+    drop = "DROP DATABASE IF EXISTS fold_empty_schema WITH (FORCE)"
+    with psycopg.connect(url, autocommit=True) as admin:
+        admin.execute(drop)
+        admin.execute("CREATE DATABASE fold_empty_schema")
+        try:
+            with ConnectionPool(empty, min_size=1, max_size=1, configure=connection._mark_used, open=True) as one:
+                monkeypatch.setattr(connection, "_pool", one)
+                ensure_schema()
+                with get_db_connection() as conn:
+                    assert conn.execute("SELECT COUNT(*) FROM budgets").fetchone()[0] == 0
+                    conn.execute("DROP INDEX idx_users_email")
+                ensure_schema()  # up to date, so no DDL runs and the index stays gone
+                with get_read_connection() as conn:
+                    assert conn.execute("SELECT to_regclass('idx_users_email')").fetchone()[0] is None
+        finally:
+            admin.execute(drop)
 
 
 @pytest.mark.parametrize("kind", ["text", "audio", "image"])

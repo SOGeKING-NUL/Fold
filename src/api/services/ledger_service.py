@@ -8,17 +8,20 @@ from typing import Literal
 import logging
 
 from api.config import get_settings
-from api.db.connection import get_db_connection
 from api.schemas import CATEGORIES, TransactionPatch
 from api.repositories.ledger_repository import (
+    accounts_query,
+    breakdown_query,
+    budget_spend_query,
+    count_query,
+    daily_trend_query,
+    fetch_together,
+    summary_query,
+    transactions_query,
+    get_funding_context,
     get_or_create_account,
-    get_account_by_name,
     set_account_as_default,
     list_accounts as repo_list_accounts,
-    list_accounts_by_user_id,
-    get_payment_profile_by_provider,
-    get_default_account_for_type,
-    get_account_by_id,
     create_transaction,
     create_account as repo_create_account,
     update_account as repo_update_account,
@@ -27,13 +30,10 @@ from api.repositories.ledger_repository import (
     create_payment_profile,
     list_payment_profiles as repo_list_payment_profiles,
     get_report_window_summary,
-    get_breakdown,
-    get_daily_trend,
     get_budget_spend,
     upsert_budget,
     delete_budget as repo_delete_budget,
     get_transactions as repo_get_transactions,
-    count_transactions,
     update_transaction as repo_update_transaction,
     delete_transaction,
     last_days,
@@ -43,7 +43,6 @@ from api.repositories.ledger_repository import (
 )
 from api.repositories.user_repository import (
     get_or_create_user_from_clerk,
-    get_user_by_clerk_id,
     set_default_account as set_user_default_account,
 )
 
@@ -144,9 +143,13 @@ def ensure_cash_wallet_account(user_ref: str) -> dict:
     return account
 
 
+def _named(accounts: list[dict], name: str) -> dict | None:
+    return next((a for a in accounts if a["name"] == name), None)
+
+
 def set_primary_funding_account(user_ref: str, account_name: str) -> dict:
-    user = get_or_create_user_from_clerk(user_ref)
-    account = get_account_by_name(user["id"], account_name)
+    user = get_funding_context(user_ref)
+    account = _named(user["accounts"], account_name) if user else None
     if not account:
         raise ValueError(f"Account {account_name} not found.")
     set_user_default_account(user_ref, account["id"])
@@ -155,14 +158,14 @@ def set_primary_funding_account(user_ref: str, account_name: str) -> dict:
 
 def set_default_account(user_ref: str, account_name: str) -> dict:
     """Set an account as the default for its type (cash/bank/credit)."""
-    user = get_user_by_clerk_id(user_ref)
+    user = get_funding_context(user_ref)
     if not user:
         raise ValueError("User not found")
-    
-    account = get_account_by_name(user["id"], account_name)
+
+    account = _named(user["accounts"], account_name)
     if not account:
         raise ValueError(f"Account {account_name} not found")
-    
+
     return set_account_as_default(user["id"], account["id"])
 
 
@@ -191,7 +194,7 @@ def _bank_words(text: str | None) -> set[str]:
     return set(words.split()) - _GENERIC_WORDS
 
 
-def _find_account_by_hint(user_id: int, hint: str, default_account_id: int | None = None) -> dict | None:
+def _find_account_by_hint(accounts: list[dict], hint: str, default_account_id: int | None = None) -> dict | None:
     """
     The account a bank hint points to, by whole words of its name and institution.
     The closest match wins and a tie goes to the default account; otherwise None,
@@ -199,7 +202,7 @@ def _find_account_by_hint(user_id: int, hint: str, default_account_id: int | Non
     """
     wanted = _bank_words(hint)
     best, matches = 0, []
-    for acc in list_accounts_by_user_id(user_id):
+    for acc in accounts:
         name, institution = _bank_words(acc["name"]), _bank_words(acc.get("institution_name"))
         if acc["name"].lower() == hint.lower().strip():
             score = 3
@@ -234,13 +237,16 @@ def post_expense(
     receipt_account_last4: str | None = None,
     receipt_institution_hint: str | None = None,
     bank_hint: str | None = None,
+    context: dict | None = None,
 ) -> dict:
+    """context is get_funding_context(user_ref), for a caller that already has it."""
     amount_minor = _to_minor(amount)
     when = _parse_when(occurred_at)
-    user = get_user_by_clerk_id(user_ref)
+    user = context or get_funding_context(user_ref)
     if not user:
         raise ValueError("User not found")
 
+    accounts = user["accounts"]
     account_id = None
     payment_profile_id = None
     resolved_method = "unknown"
@@ -248,7 +254,7 @@ def post_expense(
 
     # Priority 1: Explicit funding account name
     if funding_account_name:
-        acc = get_account_by_name(user["id"], funding_account_name)
+        acc = _named(accounts, funding_account_name)
         if acc:
             account_id = acc["id"]
             resolved_method = "explicit_funding_account"
@@ -258,14 +264,14 @@ def post_expense(
     if not account_id and bank_hint:
         hint_lower = bank_hint.lower().strip()
         if hint_lower == "cash":
-            acc = _find_account_by_hint(user["id"], "cash", user.get("default_account_id"))
+            acc = _find_account_by_hint(accounts, "cash", user.get("default_account_id"))
             if not acc:
                 acc = ensure_cash_wallet_account(user_ref)
             account_id = acc["id"]
             resolved_method = "bank_hint_cash"
             resolved_account_name = acc["name"]
         else:
-            acc = _find_account_by_hint(user["id"], bank_hint, user.get("default_account_id"))
+            acc = _find_account_by_hint(accounts, bank_hint, user.get("default_account_id"))
             if acc:
                 account_id = acc["id"]
                 resolved_method = "bank_hint_fuzzy"
@@ -273,7 +279,9 @@ def post_expense(
     
     # Priority 3: Payment provider (UPI app)
     if not account_id and payment_provider:
-        pp = get_payment_profile_by_provider(user_ref, payment_provider)
+        # The accounts page saves "amazon_pay"; the models produce "amazonpay".
+        wanted = payment_provider.lower().replace("_", "")
+        pp = next((p for p in user["payment_profiles"] if p["provider"].replace("_", "") == wanted), None)
         if pp:
             payment_profile_id = pp["id"]
             account_id = pp["linked_account_id"]
@@ -285,7 +293,9 @@ def post_expense(
         method_to_type = {"cash": "cash", "upi": "bank", "card": "credit"}
         account_type = method_to_type.get(payment_method)
         if account_type:
-            default_acc = get_default_account_for_type(user["id"], account_type)
+            default_acc = next(
+                (a for a in accounts if a["account_type"] == account_type and a["is_default"]), None
+            )
             if default_acc:
                 account_id = default_acc["id"]
                 resolved_method = f"default_{account_type}_account"
@@ -295,7 +305,7 @@ def post_expense(
     if not account_id and user.get("default_account_id"):
         account_id = user["default_account_id"]
         resolved_method = "global_default"
-        acc = get_account_by_id(user["id"], account_id)
+        acc = next((a for a in accounts if a["id"] == account_id), None)
         if acc:
             resolved_account_name = acc["name"]
         
@@ -335,13 +345,13 @@ def post_income(
 ) -> dict:
     amount_minor = _to_minor(amount)
     when = _parse_when(occurred_at)
-    user = get_user_by_clerk_id(user_ref)
+    user = get_funding_context(user_ref)
     if not user:
         raise ValueError("User not found")
 
     account_id = None
     if destination_account_name:
-        acc = get_account_by_name(user["id"], destination_account_name)
+        acc = _named(user["accounts"], destination_account_name)
         if acc:
             account_id = acc["id"]
     
@@ -378,12 +388,12 @@ def post_transfer(
 ) -> dict:
     amount_minor = _to_minor(amount)
     when = _parse_when(occurred_at)
-    user = get_user_by_clerk_id(user_ref)
+    user = get_funding_context(user_ref)
     if not user:
         raise ValueError("User not found")
 
-    from_acc = get_account_by_name(user["id"], from_account_name)
-    to_acc = get_account_by_name(user["id"], to_account_name)
+    from_acc = _named(user["accounts"], from_account_name)
+    to_acc = _named(user["accounts"], to_account_name)
     
     if not from_acc or not to_acc:
         raise ValueError("Transfer accounts not found")
@@ -413,11 +423,11 @@ def post_opening_balance(
 ) -> dict:
     amount_minor = _to_minor(amount)
     when = _parse_when(occurred_at)
-    user = get_user_by_clerk_id(user_ref)
+    user = get_funding_context(user_ref)
     if not user:
         raise ValueError("User not found")
 
-    acc = get_account_by_name(user["id"], account_name)
+    acc = _named(user["accounts"], account_name)
     if not acc:
         raise ValueError("Account not found")
 
@@ -442,16 +452,16 @@ def upsert_payment_profile(
     profile_name: str,
     linked_account_name: str,
 ) -> dict:
-    user = get_user_by_clerk_id(user_ref)
+    user = get_funding_context(user_ref)
     if not user:
         raise ValueError("User not found")
-        
-    acc = get_account_by_name(user["id"], linked_account_name)
+
+    acc = _named(user["accounts"], linked_account_name)
     if not acc:
         raise ValueError("Linked account not found")
         
     return create_payment_profile(
-        clerk_user_id=user_ref,
+        user_id=user["id"],
         provider=provider,
         profile_name=profile_name,
         linked_account_id=acc["id"]
@@ -491,11 +501,14 @@ def _with_status(row: dict) -> dict:
     return {**row, "status": status}
 
 
-def get_budgets(user_ref: str, category: str | None = None, conn=None) -> list[dict]:
-    """Budgets with this IST calendar month's spending."""
+def _this_month() -> tuple:
     first = today_ist().replace(day=1)
-    last = first.replace(day=monthrange(first.year, first.month)[1])
-    return [_with_status(r) for r in get_budget_spend(user_ref, first, last, category, conn=conn)]
+    return first, first.replace(day=monthrange(first.year, first.month)[1])
+
+
+def get_budgets(user_ref: str, category: str | None = None) -> list[dict]:
+    """Budgets with this IST calendar month's spending."""
+    return [_with_status(r) for r in get_budget_spend(user_ref, *_this_month(), category)]
 
 
 def set_budget(user_ref: str, category: str, limit_minor: int) -> dict:
@@ -550,42 +563,49 @@ def get_dashboard(user_ref: str, period: Literal["weekly", "monthly", "quarterly
         prev_trend_last = prev_last
         label = f"Last {days} days"
 
-    with get_db_connection() as conn:
-        def summary(a, b):
-            row = get_report_window_summary(user_ref, a, b, conn=conn)
-            return {**row, "net_cashflow_minor": row["income_minor"] - row["expense_minor"]}
+    def breakdown(group_by, a=first, b=today):
+        return breakdown_query(user_ref, a, b, group_by)
 
-        def breakdown(group_by, a=first, b=today):
-            return get_breakdown(user_ref, a, b, group_by, conn=conn)
+    (previous_categories, top, summary, previous_summary, by_category, by_payment_method, by_account,
+     accounts, trend, previous_trend, budgets, recent) = fetch_together(
+        breakdown("category", prev_first, prev_last),
+        transactions_query(
+            user_ref, limit=5, filters={"type": "expense", "from": first, "to": today}, largest_first=True,
+        ),
+        summary_query(user_ref, first, today),
+        summary_query(user_ref, prev_first, prev_last),
+        breakdown("category"),
+        breakdown("payment_method"),
+        breakdown("account"),
+        accounts_query(user_ref),
+        daily_trend_query(user_ref, first, today),
+        daily_trend_query(user_ref, prev_first, prev_trend_last),
+        budget_spend_query(user_ref, *_this_month()),
+        transactions_query(user_ref, limit=20),
+    )
 
-        previous_by_category = {
-            r["key"]: r["amount_minor"] for r in breakdown("category", prev_first, prev_last)
-        }
-        top = repo_get_transactions(
-            user_ref, limit=5, filters={"type": "expense", "from": first, "to": today},
-            largest_first=True, conn=conn,
-        )
-        return {
-            "period": period,
-            "period_label": label,
-            "window_days": (today - first).days + 1,
-            "summary": summary(first, today),
-            "previous_summary": summary(prev_first, prev_last),
-            "by_category": [
-                {**r, "previous_minor": previous_by_category.get(r["key"], 0)}
-                for r in breakdown("category")
-            ],
-            "by_payment_method": breakdown("payment_method"),
-            "by_account": breakdown("account"),
-            "accounts": repo_list_accounts(user_ref, conn=conn),
-            "daily_trend": get_daily_trend(user_ref, first, today, conn=conn),
-            "previous_daily_trend": get_daily_trend(user_ref, prev_first, prev_trend_last, conn=conn),
-            "top_expenses": [serialize_transaction(t) for t in top],
-            "budgets": get_budgets(user_ref, conn=conn),
-            "recent_transactions": [
-                serialize_transaction(t) for t in repo_get_transactions(user_ref, limit=20, conn=conn)
-            ],
-        }
+    def with_net(rows):
+        return {**rows[0], "net_cashflow_minor": rows[0]["income_minor"] - rows[0]["expense_minor"]}
+
+    previous_by_category = {r["key"]: r["amount_minor"] for r in previous_categories}
+    return {
+        "period": period,
+        "period_label": label,
+        "window_days": (today - first).days + 1,
+        "summary": with_net(summary),
+        "previous_summary": with_net(previous_summary),
+        "by_category": [
+            {**r, "previous_minor": previous_by_category.get(r["key"], 0)} for r in by_category
+        ],
+        "by_payment_method": by_payment_method,
+        "by_account": by_account,
+        "accounts": accounts,
+        "daily_trend": trend,
+        "previous_daily_trend": previous_trend,
+        "top_expenses": [serialize_transaction(t) for t in top],
+        "budgets": [_with_status(r) for r in budgets],
+        "recent_transactions": [serialize_transaction(t) for t in recent],
+    }
 
 
 def get_transactions(user_ref: str, limit: int = 50, offset: int = 0) -> dict:
@@ -594,12 +614,13 @@ def get_transactions(user_ref: str, limit: int = 50, offset: int = 0) -> dict:
 
 
 def search_transactions(user_ref: str, limit: int, offset: int, filters: dict) -> dict:
-    with get_db_connection() as conn:
-        rows = repo_get_transactions(user_ref, limit=limit, offset=offset, filters=filters, conn=conn)
-        total = count_transactions(user_ref, filters, conn=conn)
+    rows, count = fetch_together(
+        transactions_query(user_ref, limit=limit, offset=offset, filters=filters),
+        count_query(user_ref, filters),
+    )
     return {
         "transactions": [serialize_transaction(t) for t in rows],
-        "total": total,
+        "total": count[0]["total"],
         "limit": limit,
         "offset": offset,
     }

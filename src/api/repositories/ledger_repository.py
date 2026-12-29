@@ -1,5 +1,5 @@
 import logging
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import date, datetime, timedelta, timezone
 from psycopg.errors import UniqueViolation
 from psycopg.rows import dict_row
@@ -37,24 +37,53 @@ def _use(conn):
     with get_db_connection() as own_conn:
         yield own_conn
 
+
+def _reader(conn):
+    """The caller's connection, or an autocommit one: for a single statement."""
+    return get_read_connection() if conn is None else nullcontext(conn)
+
+
+def _fetch(query: tuple) -> list[dict]:
+    with get_read_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(*query)
+        return cur.fetchall()
+
+
+def fetch_together(*queries: tuple) -> list[list[dict]]:
+    """
+    Several (sql, params) SELECTs in one round trip. Pipeline mode works through
+    PgBouncer's transaction mode, and executemany already relies on it.
+    """
+    with get_read_connection() as conn:
+        with conn.pipeline():
+            cursors = [conn.cursor(row_factory=dict_row).execute(*query) for query in queries]
+        # Read after the pipeline closes: fetching inside it costs a second round trip.
+        return [cur.fetchall() for cur in cursors]
+
+
+def get_funding_context(clerk_user_id: str) -> dict | None:
+    """The user with their accounts and UPI links, in one round trip. None if there is no such user."""
+    query = """
+        SELECT u.id, u.default_account_id,
+            (SELECT COALESCE(json_agg(a ORDER BY a.name), '[]')
+             FROM accounts a WHERE a.user_id = u.id) AS accounts,
+            (SELECT COALESCE(json_agg(pp ORDER BY pp.id), '[]')
+             FROM payment_profiles pp WHERE pp.user_id = u.id) AS payment_profiles
+        FROM users u
+        WHERE u.clerk_user_id = %s
+    """
+    rows = _fetch((query, (clerk_user_id,)))
+    return rows[0] if rows else None
+
+
 def get_or_create_account(
     user_id: int,
     name: str,
     account_type: str,
     institution_name: str | None = None,
     account_number_last4: str | None = None,
-    conn=None,
 ) -> dict:
-    owns_conn = conn is None
-    if owns_conn:
-        with get_db_connection() as own_conn:
-            result = get_or_create_account(
-                user_id, name, account_type, institution_name, account_number_last4, conn=own_conn
-            )
-            own_conn.commit()
-            return result
-
-    with conn.cursor(row_factory=dict_row) as cur:
+    with get_read_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
             """
             INSERT INTO accounts (user_id, name, account_type, institution_name, account_number_last4)
@@ -69,96 +98,35 @@ def get_or_create_account(
         )
         return cur.fetchone()
 
-def get_account_by_id(user_id: int, account_id: int) -> dict | None:
-    with get_db_connection() as conn:
-        with conn.cursor(row_factory=dict_row) as cur:
-            cur.execute(
-                "SELECT * FROM accounts WHERE user_id = %s AND id = %s",
-                (user_id, account_id)
-            )
-            return cur.fetchone()
-
-def set_account_as_default(user_id: int, account_id: int, conn=None) -> dict:
+def set_account_as_default(user_id: int, account_id: int) -> dict:
     """Set an account as the default for its type."""
-    owns_conn = conn is None
-    if owns_conn:
-        with get_db_connection() as own_conn:
-            result = set_account_as_default(user_id, account_id, conn=own_conn)
-            own_conn.commit()
-            return result
+    query = """
+        UPDATE accounts SET is_default = (id = %s)
+        WHERE user_id = %s
+          AND account_type = (SELECT account_type FROM accounts WHERE id = %s AND user_id = %s)
+        RETURNING *
+    """
+    rows = _fetch((query, (account_id, user_id, account_id, user_id)))
+    account = next((row for row in rows if row["id"] == account_id), None)
+    if not account:
+        raise ValueError("Account not found")
+    return account
 
-    with conn.cursor(row_factory=dict_row) as cur:
-        # Get the account type
-        cur.execute(
-            "SELECT account_type FROM accounts WHERE id = %s AND user_id = %s",
-            (account_id, user_id)
-        )
-        account = cur.fetchone()
-        if not account:
-            raise ValueError("Account not found")
-        
-        # Unset all defaults for this account type
-        cur.execute(
-            "UPDATE accounts SET is_default = FALSE WHERE user_id = %s AND account_type = %s",
-            (user_id, account["account_type"])
-        )
-        
-        # Set this account as default
-        cur.execute(
-            "UPDATE accounts SET is_default = TRUE WHERE id = %s RETURNING *",
-            (account_id,)
-        )
-        return cur.fetchone()
+def accounts_query(clerk_user_id: str) -> tuple:
+    return (
+        """
+        SELECT a.*
+        FROM users u
+        JOIN accounts a ON a.user_id = u.id
+        WHERE u.clerk_user_id = %s
+        ORDER BY a.name
+        """,
+        (clerk_user_id,),
+    )
 
-def get_default_account_for_type(user_id: int, account_type: str) -> dict | None:
-    """Get the default account for a specific type."""
-    with get_db_connection() as conn:
-        with conn.cursor(row_factory=dict_row) as cur:
-            cur.execute(
-                "SELECT * FROM accounts WHERE user_id = %s AND account_type = %s AND is_default = TRUE LIMIT 1",
-                (user_id, account_type)
-            )
-            return cur.fetchone()
-    with get_db_connection() as conn:
-        with conn.cursor(row_factory=dict_row) as cur:
-            cur.execute(
-                "SELECT * FROM accounts WHERE user_id = %s AND name = %s",
-                (user_id, name)
-            )
-            return cur.fetchone()
 
-def get_account_by_name(user_id: int, name: str) -> dict | None:
-    with get_db_connection() as conn:
-        with conn.cursor(row_factory=dict_row) as cur:
-            cur.execute(
-                "SELECT * FROM accounts WHERE user_id = %s AND name = %s",
-                (user_id, name)
-            )
-            return cur.fetchone()
-
-def list_accounts(clerk_user_id: str, conn=None) -> list[dict]:
-    with get_read_connection() if conn is None else _use(conn) as c, c.cursor(row_factory=dict_row) as cur:
-        cur.execute(
-            """
-            SELECT a.*
-            FROM users u
-            JOIN accounts a ON a.user_id = u.id
-            WHERE u.clerk_user_id = %s
-            ORDER BY a.name
-            """,
-            (clerk_user_id,),
-        )
-        return cur.fetchall()
-
-def list_accounts_by_user_id(user_id: int) -> list[dict]:
-    """List all accounts for a user by user_id (not clerk_user_id)."""
-    with get_db_connection() as conn:
-        with conn.cursor(row_factory=dict_row) as cur:
-            cur.execute(
-                "SELECT * FROM accounts WHERE user_id = %s ORDER BY name",
-                (user_id,)
-            )
-            return cur.fetchall()
+def list_accounts(clerk_user_id: str) -> list[dict]:
+    return _fetch(accounts_query(clerk_user_id))
 
 def update_account_balance(account_id: int, amount_delta: int, conn=None):
     """
@@ -173,7 +141,16 @@ def update_account_balance(account_id: int, amount_delta: int, conn=None):
             return
 
     with conn.cursor(row_factory=dict_row) as cur:
-        # Check current balance first
+        # The usual case in one statement: the UPDATE locks the row and re-checks the
+        # balance after any concurrent writer.
+        cur.execute(
+            "UPDATE accounts SET balance = balance + %s "
+            "WHERE id = %s AND (account_type = 'credit' OR balance + %s >= 0) RETURNING id",
+            (amount_delta, account_id, amount_delta),
+        )
+        if cur.fetchone():
+            return
+        # Refused: lock the row to say why.
         # NO KEY UPDATE is the lock the UPDATE below takes; it does not block inserts that
         # only reference this account.
         cur.execute(
@@ -235,6 +212,41 @@ def create_transaction(
     occurred_at: datetime | None = None,
     conn=None,
 ) -> dict:
+    if type != "transfer":
+        # One statement, so it needs no BEGIN or COMMIT. The guarded UPDATE locks the
+        # account and re-checks the balance after any concurrent writer.
+        with _reader(conn) as c, c.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                """
+                WITH moved AS (
+                    UPDATE accounts SET balance = balance + %(delta)s
+                    WHERE id = %(account_id)s
+                      AND user_id = (SELECT id FROM users WHERE clerk_user_id = %(ref)s)
+                      AND (account_type = 'credit' OR balance + %(delta)s >= 0)
+                    RETURNING user_id
+                )
+                INSERT INTO transactions (
+                    user_id, amount, type, category, description,
+                    account_id, to_account_id, payment_profile_id, source, occurred_at
+                )
+                SELECT user_id, %(amount)s, %(type)s, %(category)s, %(description)s,
+                    %(account_id)s, %(to_account_id)s, %(payment_profile_id)s, %(source)s,
+                    COALESCE(%(occurred_at)s, NOW())
+                FROM moved
+                RETURNING *
+                """,
+                {
+                    "ref": clerk_user_id, "amount": amount, "type": type, "category": category,
+                    "description": description, "account_id": account_id,
+                    "to_account_id": to_account_id, "payment_profile_id": payment_profile_id,
+                    "source": source, "occurred_at": occurred_at,
+                    "delta": _balance_effects(type, amount, account_id, None).get(account_id, 0),
+                },
+            )
+            if row := cur.fetchone():
+                return row
+
+    # A transfer, or nothing was written: step by step, which also says why not.
     with _use(conn) as c, c.cursor(row_factory=dict_row) as cur:
         cur.execute("SELECT id FROM users WHERE clerk_user_id = %s", (clerk_user_id,))
         user = cur.fetchone()
@@ -284,29 +296,39 @@ def create_account(
     account_number_last4: str | None,
     opening_minor: int = 0,
 ) -> dict:
-    with get_db_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+    """The account, its opening balance row and the first default, in one statement."""
+    with get_read_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
             """
-            INSERT INTO accounts (user_id, name, account_type, institution_name, account_number_last4)
-            SELECT id, %s, %s, %s, %s FROM users WHERE clerk_user_id = %s
-            ON CONFLICT (user_id, name) DO NOTHING
-            RETURNING *
+            WITH account AS (
+                INSERT INTO accounts
+                    (user_id, name, account_type, institution_name, account_number_last4, balance)
+                SELECT id, %(name)s, %(type)s, %(institution)s, %(last4)s, %(opening)s
+                FROM users WHERE clerk_user_id = %(ref)s
+                ON CONFLICT (user_id, name) DO NOTHING
+                RETURNING *
+            ), first_default AS (
+                UPDATE users SET default_account_id = account.id FROM account
+                WHERE users.id = account.user_id AND users.default_account_id IS NULL
+            ), opening_row AS (
+                INSERT INTO transactions
+                    (user_id, amount, type, category, description, account_id, source)
+                SELECT user_id, balance, 'opening_balance', 'opening_balance',
+                    %(description)s, id, 'account_creation'
+                FROM account WHERE balance <> 0
+            )
+            SELECT * FROM account
             """,
-            (name, account_type, institution_name, account_number_last4, clerk_user_id),
+            {
+                "ref": clerk_user_id, "name": name, "type": account_type,
+                "institution": institution_name, "last4": account_number_last4,
+                "opening": opening_minor, "description": f"Opening balance for {name}",
+            },
         )
         account = cur.fetchone()
-        if not account:
-            raise _name_taken(name)
-        cur.execute(
-            "UPDATE users SET default_account_id = %s WHERE clerk_user_id = %s AND default_account_id IS NULL",
-            (account["id"], clerk_user_id),
-        )
-        _adjust_balance(
-            conn, clerk_user_id, account["id"], opening_minor,
-            f"Opening balance for {name}", "account_creation",
-        )
-        account["balance"] = opening_minor
-        return account
+    if not account:
+        raise _name_taken(name)
+    return account
 
 
 def update_account(
@@ -365,34 +387,22 @@ def add_funds(clerk_user_id: str, account_name: str, amount_minor: int) -> dict 
 
 def delete_account(clerk_user_id: str, account_name: str) -> bool:
     """Its transactions stay, with no account; its UPI links are deleted (foreign keys)."""
-    with get_db_connection() as conn:
+    with get_read_connection() as conn:
         cur = conn.execute(
             f"DELETE FROM accounts WHERE user_id = {_USER_ID} AND name = %s",
             (clerk_user_id, account_name),
         )
         return cur.rowcount > 0
 
-def create_payment_profile(clerk_user_id: str, provider: str, profile_name: str, linked_account_id: int) -> dict:
-    with get_db_connection() as conn:
-        with conn.cursor(row_factory=dict_row) as cur:
-            cur.execute("SELECT id FROM users WHERE clerk_user_id = %s", (clerk_user_id,))
-            user = cur.fetchone()
-            if not user:
-                raise ValueError("User not found")
-
-            cur.execute(
-                """
-                INSERT INTO payment_profiles (user_id, provider, profile_name, linked_account_id)
-                VALUES (%s, %s, %s, %s)
-                ON CONFLICT (user_id, provider, profile_name) DO UPDATE
-                SET linked_account_id = EXCLUDED.linked_account_id
-                RETURNING *
-                """,
-                (user["id"], provider.lower(), profile_name, linked_account_id)
-            )
-            row = cur.fetchone()
-        conn.commit()
-        return row
+def create_payment_profile(user_id: int, provider: str, profile_name: str, linked_account_id: int) -> dict:
+    query = """
+        INSERT INTO payment_profiles (user_id, provider, profile_name, linked_account_id)
+        VALUES (%s, %s, %s, %s)
+        ON CONFLICT (user_id, provider, profile_name) DO UPDATE
+        SET linked_account_id = EXCLUDED.linked_account_id
+        RETURNING *
+    """
+    return _fetch((query, (user_id, provider.lower(), profile_name, linked_account_id)))[0]
 
 def list_payment_profiles(clerk_user_id: str) -> list[dict]:
     with get_read_connection() as conn:
@@ -409,23 +419,6 @@ def list_payment_profiles(clerk_user_id: str) -> list[dict]:
                 (clerk_user_id,)
             )
             return cur.fetchall()
-
-def get_payment_profile_by_provider(clerk_user_id: str, provider: str) -> dict | None:
-    with get_db_connection() as conn:
-        with conn.cursor(row_factory=dict_row) as cur:
-            cur.execute(
-                """
-                SELECT pp.*, a.name as linked_account_name, a.id as linked_account_id
-                FROM users u
-                JOIN payment_profiles pp ON pp.user_id = u.id
-                JOIN accounts a ON a.id = pp.linked_account_id
-                WHERE u.clerk_user_id = %s AND replace(pp.provider, '_', '') = %s
-                LIMIT 1
-                """,
-                # The accounts page saves "amazon_pay"; the models produce "amazonpay".
-                (clerk_user_id, provider.lower().replace("_", ""))
-            )
-            return cur.fetchone()
 
 def _filter_sql(clerk_user_id: str, filters: dict) -> tuple[str, list]:
     """WHERE clause shared by the list, its total, the CSV export and top expenses."""
@@ -456,30 +449,30 @@ _TXN_SELECT = """
 """
 
 
-def get_transactions(
+def transactions_query(
     clerk_user_id: str,
     limit: int | None = 50,
     offset: int = 0,
     filters: dict | None = None,
     largest_first: bool = False,
-    conn=None,
-) -> list[dict]:
+) -> tuple:
     """limit=None returns every matching row."""
     where, params = _filter_sql(clerk_user_id, filters or {})
     order = "t.amount DESC, t.occurred_at DESC" if largest_first else "t.occurred_at DESC"
-    with _use(conn) as c, c.cursor(row_factory=dict_row) as cur:
-        cur.execute(
-            f"{_TXN_SELECT} WHERE {where} ORDER BY {order}, t.id DESC LIMIT %s OFFSET %s",
-            (*params, limit, offset),
-        )
-        return cur.fetchall()
+    return (
+        f"{_TXN_SELECT} WHERE {where} ORDER BY {order}, t.id DESC LIMIT %s OFFSET %s",
+        (*params, limit, offset),
+    )
 
 
-def count_transactions(clerk_user_id: str, filters: dict | None = None, conn=None) -> int:
+def get_transactions(clerk_user_id: str, **options) -> list[dict]:
+    """See transactions_query for the options."""
+    return _fetch(transactions_query(clerk_user_id, **options))
+
+
+def count_query(clerk_user_id: str, filters: dict | None = None) -> tuple:
     where, params = _filter_sql(clerk_user_id, filters or {})
-    with _use(conn) as c, c.cursor(row_factory=dict_row) as cur:
-        cur.execute(f"SELECT COUNT(*) AS total FROM transactions t WHERE {where}", params)
-        return cur.fetchone()["total"]
+    return f"SELECT COUNT(*) AS total FROM transactions t WHERE {where}", params
 
 
 def _lock_transaction(cur, clerk_user_id: str, transaction_id: int) -> dict | None:
@@ -490,12 +483,33 @@ def _lock_transaction(cur, clerk_user_id: str, transaction_id: int) -> dict | No
     return cur.fetchone()
 
 
+def _update_returning(cur, columns: list, changes: dict, where: str, params: tuple) -> dict | None:
+    """Update one transaction and read it back with its names, in one statement."""
+    assignments = ", ".join(f"{c} = %s" for c in columns)
+    cur.execute(
+        f"WITH changed AS (UPDATE transactions SET {assignments} WHERE {where} RETURNING *) "
+        + _TXN_SELECT.replace("FROM transactions t", "FROM changed t"),
+        (*(changes[c] for c in columns), *params),
+    )
+    return cur.fetchone()
+
+
 def update_transaction(clerk_user_id: str, transaction_id: int, changes: dict) -> dict | None:
     """
     `changes` maps column names (description, category, amount, occurred_at) to new values.
     Returns None if the user has no such transaction.
     """
     columns = [c for c in ("description", "category", "amount", "occurred_at") if c in changes]
+    if columns and "amount" not in columns:
+        # No balance moves, so one statement does it. A miss or a refusal writes
+        # nothing and falls through to find out which.
+        where = f"id = %s AND user_id = {_USER_ID}"
+        if "category" in columns:
+            where += " AND type NOT IN ('transfer', 'opening_balance')"
+        with get_read_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+            if row := _update_returning(cur, columns, changes, where, (transaction_id, clerk_user_id)):
+                return row
+
     with get_db_connection() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
             old = _lock_transaction(cur, clerk_user_id, transaction_id)
@@ -511,11 +525,7 @@ def update_transaction(clerk_user_id: str, transaction_id: int, changes: dict) -
                 after = _balance_effects(old["type"], changes["amount"], *ids)
                 _apply_effects({k: after[k] - before[k] for k in after}, conn)
             if columns:
-                assignments = ", ".join(f"{c} = %s" for c in columns)
-                cur.execute(
-                    f"UPDATE transactions SET {assignments} WHERE id = %s",
-                    (*(changes[c] for c in columns), transaction_id),
-                )
+                return _update_returning(cur, columns, changes, "id = %s", (transaction_id,))
             cur.execute(f"{_TXN_SELECT} WHERE t.id = %s", (transaction_id,))
             return cur.fetchone()
 
@@ -523,7 +533,12 @@ def update_transaction(clerk_user_id: str, transaction_id: int, changes: dict) -
 def delete_transaction(clerk_user_id: str, transaction_id: int) -> bool:
     with get_db_connection() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
-            old = _lock_transaction(cur, clerk_user_id, transaction_id)
+            # The DELETE locks the row; a refused balance change below rolls it back.
+            cur.execute(
+                f"DELETE FROM transactions WHERE id = %s AND user_id = {_USER_ID} RETURNING *",
+                (transaction_id, clerk_user_id),
+            )
+            old = cur.fetchone()
             if not old:
                 return False
             if old["affects_balance"]:
@@ -531,28 +546,29 @@ def delete_transaction(clerk_user_id: str, transaction_id: int) -> bool:
                     old["type"], old["amount"], old["account_id"], old["to_account_id"]
                 )
                 _apply_effects({k: -v for k, v in effects.items()}, conn)
-            cur.execute("DELETE FROM transactions WHERE id = %s", (transaction_id,))
         return True
 
 
-def get_report_window_summary(clerk_user_id: str, first: date, last: date, conn=None) -> dict:
-    with _use(conn) as c, c.cursor(row_factory=dict_row) as cur:
-        cur.execute(
-            f"""
-            SELECT
-                COALESCE(SUM(t.amount) FILTER (WHERE t.type = 'income'), 0)::bigint AS income_minor,
-                COALESCE(SUM(t.amount) FILTER (WHERE t.type = 'expense'), 0)::bigint AS expense_minor,
-                COALESCE(SUM(t.amount) FILTER (WHERE t.type = 'expense' AND t.category = 'investment'), 0)::bigint
-                    AS investment_minor
-            FROM transactions t
-            WHERE t.user_id = {_USER_ID} AND {_IST_DAYS}
-            """,
-            (clerk_user_id, first, last),
-        )
-        return cur.fetchone()
+def summary_query(clerk_user_id: str, first: date, last: date) -> tuple:
+    return (
+        f"""
+        SELECT
+            COALESCE(SUM(t.amount) FILTER (WHERE t.type = 'income'), 0)::bigint AS income_minor,
+            COALESCE(SUM(t.amount) FILTER (WHERE t.type = 'expense'), 0)::bigint AS expense_minor,
+            COALESCE(SUM(t.amount) FILTER (WHERE t.type = 'expense' AND t.category = 'investment'), 0)::bigint
+                AS investment_minor
+        FROM transactions t
+        WHERE t.user_id = {_USER_ID} AND {_IST_DAYS}
+        """,
+        (clerk_user_id, first, last),
+    )
 
 
-def get_breakdown(clerk_user_id: str, first: date, last: date, group_by: str, conn=None) -> list[dict]:
+def get_report_window_summary(clerk_user_id: str, first: date, last: date) -> dict:
+    return _fetch(summary_query(clerk_user_id, first, last))[0]
+
+
+def breakdown_query(clerk_user_id: str, first: date, last: date, group_by: str) -> tuple:
     valid_group = {
         "account": "COALESCE(a.name, 'unknown')",
         "payment_method": "COALESCE(pp.provider, a.account_type, 'other')",
@@ -574,58 +590,60 @@ def get_breakdown(clerk_user_id: str, first: date, last: date, group_by: str, co
         GROUP BY key
         ORDER BY amount_minor DESC, key
     """
-    with _use(conn) as c, c.cursor(row_factory=dict_row) as cur:
-        cur.execute(query, (clerk_user_id, first, last))
-        return cur.fetchall()
+    return query, (clerk_user_id, first, last)
 
 
-def get_daily_trend(clerk_user_id: str, first: date, last: date, conn=None) -> list[dict]:
+def get_breakdown(clerk_user_id: str, first: date, last: date, group_by: str) -> list[dict]:
+    return _fetch(breakdown_query(clerk_user_id, first, last, group_by))
+
+
+def daily_trend_query(clerk_user_id: str, first: date, last: date) -> tuple:
     """One row per IST day from first to last, zero-filled."""
-    with _use(conn) as c, c.cursor(row_factory=dict_row) as cur:
-        cur.execute(
-            f"""
-            SELECT
-                to_char(d, 'YYYY-MM-DD') AS day,
-                COALESCE(SUM(t.amount) FILTER (WHERE t.type = 'expense'), 0)::bigint AS expense_minor,
-                COALESCE(SUM(t.amount) FILTER (WHERE t.type = 'income'), 0)::bigint AS income_minor
-            FROM generate_series(%s::date::timestamp, %s::date::timestamp, interval '1 day') AS d
-            LEFT JOIN transactions t
-              ON t.user_id = {_USER_ID}
-             AND t.occurred_at >= (d AT TIME ZONE 'Asia/Kolkata')
-             AND t.occurred_at < ((d + interval '1 day') AT TIME ZONE 'Asia/Kolkata')
-            GROUP BY d
-            ORDER BY d
-            """,
-            (first, last, clerk_user_id),
-        )
-        return cur.fetchall()
+    return (
+        f"""
+        SELECT
+            to_char(d, 'YYYY-MM-DD') AS day,
+            COALESCE(SUM(t.amount) FILTER (WHERE t.type = 'expense'), 0)::bigint AS expense_minor,
+            COALESCE(SUM(t.amount) FILTER (WHERE t.type = 'income'), 0)::bigint AS income_minor
+        FROM generate_series(%s::date::timestamp, %s::date::timestamp, interval '1 day') AS d
+        LEFT JOIN transactions t
+          ON t.user_id = {_USER_ID}
+         AND t.occurred_at >= (d AT TIME ZONE 'Asia/Kolkata')
+         AND t.occurred_at < ((d + interval '1 day') AT TIME ZONE 'Asia/Kolkata')
+        GROUP BY d
+        ORDER BY d
+        """,
+        (first, last, clerk_user_id),
+    )
 
 
-def get_budget_spend(clerk_user_id: str, first: date, last: date, category: str | None = None, conn=None) -> list[dict]:
+def budget_spend_query(clerk_user_id: str, first: date, last: date, category: str | None = None) -> tuple:
     """Each budget with what was spent on its category between first and last."""
     params = [first, last, clerk_user_id]
     only = ""
     if category is not None:
         only = "AND b.category = %s"
         params.append(category)
-    with _use(conn) as c, c.cursor(row_factory=dict_row) as cur:
-        cur.execute(
-            f"""
-            SELECT b.category, b.limit_minor, COALESCE(SUM(t.amount), 0)::bigint AS spent_minor
-            FROM budgets b
-            LEFT JOIN transactions t
-              ON t.user_id = b.user_id AND t.category = b.category AND t.type = 'expense' AND {_IST_DAYS}
-            WHERE b.user_id = {_USER_ID} {only}
-            GROUP BY b.id
-            ORDER BY b.category
-            """,
-            params,
-        )
-        return cur.fetchall()
+    return (
+        f"""
+        SELECT b.category, b.limit_minor, COALESCE(SUM(t.amount), 0)::bigint AS spent_minor
+        FROM budgets b
+        LEFT JOIN transactions t
+          ON t.user_id = b.user_id AND t.category = b.category AND t.type = 'expense' AND {_IST_DAYS}
+        WHERE b.user_id = {_USER_ID} {only}
+        GROUP BY b.id
+        ORDER BY b.category
+        """,
+        params,
+    )
+
+
+def get_budget_spend(clerk_user_id: str, first: date, last: date, category: str | None = None) -> list[dict]:
+    return _fetch(budget_spend_query(clerk_user_id, first, last, category))
 
 
 def upsert_budget(clerk_user_id: str, category: str, limit_minor: int) -> None:
-    with get_db_connection() as conn:
+    with get_read_connection() as conn:
         conn.execute(
             """
             INSERT INTO budgets (user_id, category, limit_minor)
@@ -637,7 +655,7 @@ def upsert_budget(clerk_user_id: str, category: str, limit_minor: int) -> None:
 
 
 def delete_budget(clerk_user_id: str, category: str) -> bool:
-    with get_db_connection() as conn:
+    with get_read_connection() as conn:
         cur = conn.execute(
             f"DELETE FROM budgets WHERE user_id = {_USER_ID} AND category = %s",
             (clerk_user_id, category),

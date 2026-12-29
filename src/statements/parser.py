@@ -12,10 +12,8 @@ import io
 import re
 from datetime import date
 from decimal import Decimal
-
-import pdfplumber
-from pdfminer.pdfdocument import PDFPasswordIncorrect
-from pdfplumber.utils.exceptions import PdfminerException
+from itertools import groupby, islice
+from operator import itemgetter
 
 MAX_PAGES = 60
 LOCKED = "This PDF is locked. Enter its password."
@@ -62,10 +60,92 @@ def _text(line: list[dict]) -> str:
     return " ".join(w["text"] for w in line)
 
 
-def _page_lines(page) -> list[list[dict]]:
+# ── Words ──────────────────────────────────────────────────────────────
+
+_LIGATURES = {"ﬀ": "ff", "ﬃ": "ffi", "ﬄ": "ffl", "ﬁ": "fi", "ﬂ": "fl", "ﬆ": "st", "ﬅ": "st"}
+
+
+def _page_chars(page, layout):
+    """A page's characters in drawing order, measured from the top left of the page."""
+    from pdfminer.layout import LTChar, LTContainer
+
+    x0, y0, x1, y1 = page.mediabox
+    (left, right), (bottom, top) = sorted((x0, x1)), sorted((y0, y1))
+    if page.rotate in (90, 270):
+        left, bottom, right, top = bottom, left, top, right
+    height = top - bottom
+    shift = height - top  # a MediaBox need not start at zero
+
+    def walk(items):
+        for item in items:
+            if isinstance(item, LTChar):
+                yield {
+                    "text": item.get_text(),
+                    "upright": item.upright,
+                    "x0": item.x0 + left,
+                    "x1": item.x1 + left,
+                    "top": height - item.y1 + shift,
+                    "bottom": height - item.y0 + shift,
+                }
+            elif isinstance(item, LTContainer):  # text inside a Form XObject
+                yield from walk(item)
+
+    return walk(layout)
+
+
+def _word(chars: list[dict]) -> dict:
+    return {
+        "text": "".join(_LIGATURES.get(c["text"], c["text"]) for c in chars),
+        "x0": min(c["x0"] for c in chars),
+        "x1": max(c["x1"] for c in chars),
+        "top": min(c["top"] for c in chars),
+        "bottom": max(c["bottom"] for c in chars),
+    }
+
+
+def _words(chars) -> list[dict]:
+    """The same words as pdfplumber's extract_words() with its default settings."""
+    words: list[dict] = []
+    for upright, run in groupby(chars, key=itemgetter("upright")):
+        # Rotated text is read downwards, so its lines are columns.
+        across, start, end = ("top", "x0", "x1") if upright else ("x0", "top", "bottom")
+        run = list(run)
+        line_of: dict[float, int] = {}
+        number, last = 0, None
+        for position in sorted({c[across] for c in run}):
+            number += last is not None and position > last + 3
+            line_of[position] = number
+            last = position
+        run.sort(key=lambda c: (line_of[c[across]], c[start], 0 if upright else c[end]))
+
+        word: list[dict] = []
+        for char in run:
+            text = char["text"]
+            blank = text.isspace()
+            if word and (
+                blank
+                or not text
+                or line_of[char[across]] != line_of[word[-1][across]]
+                or char[start] < word[-1][start]
+                or char[start] > word[-1][end] + 3
+                or abs(char[across] - word[-1][across]) > 3
+            ):
+                words.append(_word(word))
+                word = []
+            if not blank:
+                word.append(char)
+                if not text:  # an unmapped glyph stands alone
+                    words.append(_word(word))
+                    word = []
+        if word:
+            words.append(_word(word))
+    return words
+
+
+def _page_lines(words: list[dict]) -> list[list[dict]]:
     """Words grouped into visual lines, left to right."""
     lines: list[list[dict]] = []
-    for word in sorted(page.extract_words(), key=lambda w: (w["top"], w["x0"])):
+    for word in sorted(words, key=lambda w: (w["top"], w["x0"])):
         if lines and word["top"] - lines[-1][0]["top"] <= 3:
             lines[-1].append(word)
         else:
@@ -76,14 +156,32 @@ def _page_lines(page) -> list[list[dict]]:
 
 
 def _read_pages(data: bytes, password: str | None) -> list[list[list[dict]]]:
+    # Imported here so that app startup does not pay for pdfminer.
+    from pdfminer.converter import PDFPageAggregator
+    from pdfminer.pdfdocument import PDFDocument, PDFPasswordIncorrect
+    from pdfminer.pdfinterp import PDFPageInterpreter, PDFResourceManager
+    from pdfminer.pdfpage import PDFPage
+    from pdfminer.pdfparser import PDFParser
+
     try:
-        with pdfplumber.open(io.BytesIO(data), password=password or "") as pdf:
-            if len(pdf.pages) > MAX_PAGES:
-                raise StatementError(f"This PDF has more than {MAX_PAGES} pages.")
-            return [_page_lines(page) for page in pdf.pages]
-    except PdfminerException as exc:
-        if exc.args and isinstance(exc.args[0], PDFPasswordIncorrect):
-            raise StatementError(WRONG_PASSWORD if password else LOCKED) from None
+        document = PDFDocument(PDFParser(io.BytesIO(data)), password=password or "")
+        # Pages are counted before any is laid out, so a huge upload stops here.
+        pages = list(islice(PDFPage.create_pages(document), MAX_PAGES + 1))
+        if len(pages) > MAX_PAGES:
+            raise StatementError(f"This PDF has more than {MAX_PAGES} pages.")
+        manager = PDFResourceManager()
+        device = PDFPageAggregator(manager)
+        interpreter = PDFPageInterpreter(manager, device)
+        read = []
+        for page in pages:
+            interpreter.process_page(page)
+            read.append(_page_lines(_words(_page_chars(page, device.get_result()))))
+        return read
+    except StatementError:
+        raise
+    except PDFPasswordIncorrect:
+        raise StatementError(WRONG_PASSWORD if password else LOCKED) from None
+    except Exception:  # pdfminer fails on a broken file with all sorts of errors
         raise StatementError(UNREADABLE) from None
 
 

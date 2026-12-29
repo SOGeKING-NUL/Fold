@@ -275,7 +275,7 @@ Response: Full transaction details with extracted data
 - **Server:** Uvicorn (ASGI server)
 
 ### Machine Learning
-- **NLP Model:** Fine-tuned DistilBERT for classification, spaCy NER for amounts
+- **NLP Model:** Fine-tuned DistilBERT for classification (8-bit, ONNX Runtime), rules for amounts
 - **Inference:** ONNX Runtime
 - **Receipt and screenshot reading:** Vision model on Groq (`qwen/qwen3.8-27b` by default, set with `GROQ_VISION_MODEL`)
 - **STT:** Whisper large v3 turbo on Groq, or Sarvam when `SARVAM_API_KEY` is set

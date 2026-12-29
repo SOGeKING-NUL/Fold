@@ -23,6 +23,7 @@ from typing import Optional
 
 from fastapi import Request, HTTPException
 from fastapi.security import HTTPBearer
+from starlette.concurrency import run_in_threadpool
 import jwt
 from jwt import PyJWKClient
 
@@ -139,7 +140,8 @@ class ClerkAuth:
             return None
 
         token = auth_header[len("Bearer "):]
-        payload = self.verify_token(token)
+        # In a thread: fetching the signing keys is blocking network I/O.
+        payload = await run_in_threadpool(self.verify_token, token)
         if not payload:
             return None
 

@@ -8,20 +8,17 @@ data: amount, category, payment_method, bank_account.
 Architecture:
     1. Run DistilBERT sequence classification for category, payment method,
        and bank account.
-    2. Extract amount using a custom-trained spaCy NER model (no regex!).
+    2. Extract the amount with the rules in amount.py.
 
 Models Used:
     - DistilBERT (Sequence Classification): Predicts category, payment
-      method, and bank account from the full sentence. Runs from model.onnx
-      (written by export_onnx.py) on ONNX Runtime.
-    - spaCy NER (Token Classification): Identifies the AMOUNT entity
-      in the text by tagging individual words.
+      method, and bank account from the full sentence. Runs on ONNX Runtime
+      from model.int8.onnx, the trained weights stored as 8-bit numbers
+      (written by export_onnx.py).
 
 Dependencies:
-    - onnxruntime
-    - tokenizers
+    - onnxruntime  (imported when the extractor is built)
     - numpy
-    - spacy  (imported when the extractor is built)
 """
 
 import json
@@ -29,9 +26,8 @@ import os
 import re
 import threading
 
-import numpy as np
-import onnxruntime as ort
-from tokenizers import Tokenizer
+from nlp.amount import find_amount
+from nlp.wordpiece import WordPiece
 
 
 # ─── Constants ───────────────────────────────────────────────────────────
@@ -39,9 +35,8 @@ from tokenizers import Tokenizer
 # Path to the multi-head DistilBERT model (trained in model_v3.ipynb)
 MODEL_V3_DIR = os.path.join(os.path.dirname(__file__), "my_finetuned_distilbert_v3")
 
-# Path to the spaCy NER model (trained in train_ner.ipynb)
-NER_MODEL_DIR = os.path.join(os.path.dirname(__file__), "amount_ner_model")
-
+# The exact 32-bit weights are in model.onnx: same labels, 4x the size, slower.
+ONNX_FILE = "model.int8.onnx"
 
 # Valid production categories
 VALID_CATEGORIES = {
@@ -110,19 +105,18 @@ def _mentions(keyword: str, text: str) -> bool:
 
 class TransactionExtractor:
     """
-    Loads two models at startup and provides a single `extract()` method:
+    Loads the model once and provides a single `extract()` method:
 
     1. DistilBERT (Sequence Classification) → category, payment_method, bank
-    2. spaCy NER (Token Classification) → amount
-
-    This replaces the old regex-based extraction with ML models.
+    2. Rules (amount.py) → amount
     """
 
     def __init__(self):
-        """Load all models and data into memory."""
+        """Load the model and data into memory."""
+        import onnxruntime as ort  # slow to import, so not at module level
 
         # ── Load DistilBERT multi-head model ──
-        onnx_path = os.path.join(MODEL_V3_DIR, "model.onnx")
+        onnx_path = os.path.join(MODEL_V3_DIR, ONNX_FILE)
         maps_path = os.path.join(MODEL_V3_DIR, "label_maps_v3.json")
 
         if not (os.path.isfile(onnx_path) and os.path.isfile(maps_path)):
@@ -132,9 +126,7 @@ class TransactionExtractor:
             )
 
         print("[NLP] Loading multi-head DistilBERT model...")
-        self.tokenizer = Tokenizer.from_file(os.path.join(MODEL_V3_DIR, "tokenizer.json"))
-        self.tokenizer.enable_truncation(max_length=128)
-        self.tokenizer.enable_padding(pad_id=0, pad_token="[PAD]")
+        self.tokenizer = WordPiece(os.path.join(MODEL_V3_DIR, "tokenizer.json"))
 
         with open(maps_path, "r", encoding="utf-8") as f:
             self.v3_label_maps: dict = json.load(f)
@@ -149,29 +141,19 @@ class TransactionExtractor:
         )
         print("[NLP] DistilBERT model loaded successfully.")
 
-        # ── Load spaCy NER model for amount extraction ──
-        if os.path.isdir(NER_MODEL_DIR):
-            import spacy  # slow to import, so not at module level
-
-            print("[NLP] Loading spaCy NER model for amount extraction...")
-            self.ner_model = spacy.load(NER_MODEL_DIR)
-            print("[NLP] NER model loaded successfully.")
-        else:
-            print(f"[NLP] WARNING: NER model not found at {NER_MODEL_DIR}.")
-            print("[NLP] Amount extraction will be unavailable. Train it with: python -m src.nlp.train_ner")
-            self.ner_model = None
-
-
-
     # ─── DistilBERT Prediction (Category + Payment + Bank) ───────────
 
-    def _run(self, texts: list[str], outputs: list[str]) -> list[np.ndarray]:
+    def _run(self, texts: list[str], outputs: list[str]) -> list:
         """Tokenize the texts as one padded batch and return the asked-for logits."""
-        encoded = self.tokenizer.encode_batch(texts)
-        return self.session.run(outputs, {
-            "input_ids": np.array([e.ids for e in encoded], dtype=np.int64),
-            "attention_mask": np.array([e.attention_mask for e in encoded], dtype=np.int64),
-        })
+        import numpy as np
+
+        rows = [self.tokenizer.encode(text) for text in texts]
+        ids = np.zeros((len(rows), max(map(len, rows))), dtype=np.int64)  # 0 is [PAD]
+        mask = np.zeros_like(ids)
+        for i, row in enumerate(rows):
+            ids[i, :len(row)] = row
+            mask[i, :len(row)] = 1
+        return self.session.run(outputs, {"input_ids": ids, "attention_mask": mask})
 
     def _label(self, head: str, class_id: int, default: str) -> str:
         return self.v3_label_maps.get(head, {}).get(str(class_id), default)
@@ -213,41 +195,6 @@ class TransactionExtractor:
 
         return {"category": category, "payment_method": method, "bank_account": bank}
 
-    # ─── NER-based Amount Extraction ─────────────────────────────────
-
-    def _extract_amount(self, text: str) -> float | None:
-        """
-        Extract the monetary amount from text using our trained NER model.
-
-        The NER model scans each word in the text and tags words that
-        represent monetary amounts with the "AMOUNT" label.
-
-        Returns the first valid amount found, or None if no amount detected.
-        """
-        # If NER model isn't available, we can't extract amounts
-        if self.ner_model is None:
-            return None
-
-        # Run the NER model on the text
-        doc = self.ner_model(text)
-
-        # Look for entities tagged as "AMOUNT"
-        for ent in doc.ents:
-            if ent.label_ == "AMOUNT":
-                try:
-                    # Clean the extracted text and convert to a number
-                    amount_text = ent.text.replace(",", "").strip()
-                    amount = float(amount_text)
-
-                    # Only return positive, reasonable amounts
-                    if amount > 0:
-                        return amount
-                except (ValueError, TypeError):
-                    # If conversion fails, try next entity
-                    continue
-
-        return None
-
     # ─── UPI Provider Extraction ────────────────────────────────────
 
     @staticmethod
@@ -270,14 +217,14 @@ class TransactionExtractor:
 
         Pipeline:
             1. DistilBERT → category, payment_method, bank_account
-            2. spaCy NER → amount
+            2. Rules → amount
             3. Keyword scan → payment_provider
         """
         # Step 1: Run DistilBERT for classification
         predictions = self._predict_all(text)
 
-        # Step 2: Run NER for amount extraction
-        amount = self._extract_amount(text)
+        # Step 2: Find the amount
+        amount = find_amount(text)
 
         # Step 3: Extract UPI provider name
         payment_provider = self._extract_payment_provider(text)

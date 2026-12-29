@@ -1,16 +1,17 @@
 """
-Export the trained multi-head DistilBERT to ONNX (same weights, float32).
+Export the trained multi-head DistilBERT to ONNX: the same weights as float32
+(model.onnx) and as 8-bit integers (model.int8.onnx, the one the app loads).
 
 Run again whenever the model in my_finetuned_distilbert_v3/ is retrained,
 from the repo root:
 
     src\\venv\\Scripts\\python.exe src\\nlp\\export_onnx.py
 
-Needs torch, transformers, onnx and onnxruntime. None of torch, transformers
-or onnx is needed at runtime: nlp/inference.py only loads the .onnx file.
+Needs torch, transformers, tokenizers, onnx, onnxruntime, ml_dtypes and sympy.
+At runtime nlp/inference.py needs only onnxruntime.
 
 Reads  config.json, model.safetensors, heads.pt, tokenizer.json
-Writes model.onnx (self-contained, stored with Git LFS)
+Writes model.onnx and model.int8.onnx (self-contained, stored with Git LFS)
 """
 
 import os
@@ -19,11 +20,13 @@ import numpy as np
 import onnxruntime as ort
 import torch
 import torch.nn as nn
+from onnxruntime.quantization import QuantType, quantize_dynamic
 from tokenizers import Tokenizer
 from transformers import AutoModel
 
 MODEL_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "my_finetuned_distilbert_v3")
 ONNX_PATH = os.path.join(MODEL_DIR, "model.onnx")
+INT8_PATH = os.path.join(MODEL_DIR, "model.int8.onnx")
 HEADS = ("cat", "method", "bank")
 OUTPUTS = [f"logits_{h}" for h in HEADS]
 
@@ -89,6 +92,13 @@ def main() -> None:
     assert worst < 1e-3, f"ONNX differs from PyTorch: max logit difference {worst}"
 
     print(f"Wrote {ONNX_PATH} ({os.path.getsize(ONNX_PATH) / 1e6:.1f} MB), max logit difference {worst:.2e}")
+
+    # reduce_range: servers without VNNI instructions overflow on full 8-bit weights.
+    quantize_dynamic(ONNX_PATH, INT8_PATH, per_channel=True, reduce_range=True, weight_type=QuantType.QInt8)
+    small = ort.InferenceSession(INT8_PATH, providers=["CPUExecutionProvider"]).run(OUTPUTS, check)
+    for name, g, s in zip(OUTPUTS, got, small):
+        assert (g.argmax(axis=1) == s.argmax(axis=1)).all(), f"8-bit model disagrees on {name}"
+    print(f"Wrote {INT8_PATH} ({os.path.getsize(INT8_PATH) / 1e6:.1f} MB)")
 
 
 if __name__ == "__main__":

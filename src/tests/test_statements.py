@@ -22,7 +22,9 @@ import api.db.connection as connection
 from api.controllers import import_controller
 from api.controllers.web_controller import get_current_user
 from api.repositories.import_repository import IST
-from statements.parser import LOCKED, SCANNED, WRONG_PASSWORD, StatementError, parse_statement
+from statements.parser import (
+    LOCKED, SCANNED, UNREADABLE, WRONG_PASSWORD, StatementError, parse_statement,
+)
 
 
 # ── Drawing statements ─────────────────────────────────────────────────
@@ -208,6 +210,34 @@ def test_scanned_pdf_and_page_limit():
         parse_statement(out.getvalue(), None)
     with pytest.raises(StatementError, match="more than 60 pages"):
         parse_statement(make_pdf(*[SIMPLE] * 61), None)
+
+
+def test_text_in_a_form_on_a_rotated_page():
+    out = io.BytesIO()
+    pdf = canvas.Canvas(out, pagesize=(600, 800))
+    pdf.setPageRotation(90)
+    pdf.beginForm("statement")
+    pdf.setFont("Helvetica", 8)
+    for number, line in enumerate(SIMPLE):
+        for x, text in line:
+            (pdf.drawRightString if x < 0 else pdf.drawString)(abs(x), 500 - number * 14, text)
+    pdf.endForm()
+    # Turned against the page's rotation, so the statement reads upright.
+    pdf.translate(600, 0)
+    pdf.rotate(90)
+    pdf.doForm("statement")
+    pdf.rotate(-90)  # and a watermark that reads sideways
+    pdf.drawString(-400, 100, "COPY 01/12/2026 1.00")
+    pdf.save()
+    rows, skipped = parse_statement(out.getvalue(), None)
+    assert amounts(rows) == [(2000, "expense"), (2000, "expense"), (500000, "income")]
+    assert skipped == []
+
+
+@pytest.mark.parametrize("data", [b"%PDF-1.4 nothing else", make_pdf(SIMPLE)[:200]])
+def test_damaged_pdf(data):
+    with pytest.raises(StatementError, match=UNREADABLE):
+        parse_statement(data, None)
 
 
 # ── Endpoints ──────────────────────────────────────────────────────────

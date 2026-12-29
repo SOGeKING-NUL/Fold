@@ -16,6 +16,7 @@ import logging
 from datetime import date
 from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from starlette.concurrency import run_in_threadpool
 
 from api.middleware.clerk_auth import clerk_auth
 from api.repositories.user_repository import ensure_user
@@ -51,7 +52,8 @@ async def get_current_user(request: Request) -> dict:
         raise HTTPException(status_code=401, detail="Not authenticated")
 
     # Step 2: Find or create the user in our database
-    user = ensure_user(
+    user = await run_in_threadpool(
+        ensure_user,
         clerk_user_id=user_info["clerk_user_id"],
         email=user_info.get("email"),
         full_name=user_info.get("full_name"),

@@ -91,8 +91,8 @@ def get_db_connection():
 @contextmanager
 def get_read_connection():
     """
-    For a single SELECT: autocommit skips the BEGIN and COMMIT round trips.
-    Not for writes, or for several reads that must agree with each other.
+    For a single statement, or independent reads: autocommit skips the BEGIN and COMMIT
+    round trips. One statement is its own transaction. Not for writes of several statements.
     """
     with get_db_connection() as conn:
         conn.autocommit = True
@@ -103,8 +103,24 @@ def get_read_connection():
                 conn.autocommit = False
 
 
+# True once the script below has run. It runs as one transaction, so its later
+# additions stand for all of it. Anything new added to the script must be added here.
+_SCHEMA_IS_CURRENT = """
+    SELECT to_regclass('budgets') IS NOT NULL AND EXISTS (
+        SELECT 1 FROM pg_attribute
+        WHERE attrelid = to_regclass('transactions') AND attname = 'affects_balance'
+          AND NOT attisdropped
+    )
+"""
+
+
 def ensure_schema() -> None:
     """Create all tables and indexes if they don't exist."""
+    # One cheap read on most starts, instead of DDL whose ALTER locks the table.
+    with get_read_connection() as conn:
+        if conn.execute(_SCHEMA_IS_CURRENT).fetchone()[0]:
+            return
+
     _logger.info("Initializing database schema...")
     start = time.time()
 

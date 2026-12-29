@@ -41,7 +41,7 @@ router = APIRouter(prefix="/api/v1/ledger", tags=["ledger"], dependencies=[Depen
 
 
 @router.post("/expense", response_model=LedgerPostResponse)
-async def post_expense(request: LedgerPostRequest):
+def post_expense(request: LedgerPostRequest):
     try:
         result = ledger_service.post_expense(
             user_ref=request.user_ref,
@@ -64,7 +64,7 @@ async def post_expense(request: LedgerPostRequest):
 
 
 @router.post("/income", response_model=LedgerPostResponse)
-async def post_income(request: LedgerIncomeRequest):
+def post_income(request: LedgerIncomeRequest):
     try:
         result = ledger_service.post_income(
             user_ref=request.user_ref,
@@ -83,7 +83,7 @@ async def post_income(request: LedgerIncomeRequest):
 
 
 @router.post("/transfer", response_model=LedgerPostResponse)
-async def post_transfer(request: LedgerTransferRequest):
+def post_transfer(request: LedgerTransferRequest):
     try:
         result = ledger_service.post_transfer(
             user_ref=request.user_ref,
@@ -101,7 +101,7 @@ async def post_transfer(request: LedgerTransferRequest):
 
 
 @router.post("/opening-balance", response_model=LedgerPostResponse)
-async def post_opening_balance(request: LedgerOpeningBalanceRequest):
+def post_opening_balance(request: LedgerOpeningBalanceRequest):
     try:
         result = ledger_service.post_opening_balance(
             user_ref=request.user_ref,
@@ -117,7 +117,7 @@ async def post_opening_balance(request: LedgerOpeningBalanceRequest):
 
 
 @router.post("/accounts", response_model=LedgerPostResponse)
-async def create_account(request: AccountUpsertRequest):
+def create_account(request: AccountUpsertRequest):
     try:
         result = ledger_service.create_account(
             user_ref=request.user_ref,
@@ -139,7 +139,7 @@ def _found(result):
 
 
 @router.put("/accounts/{user_ref}", response_model=LedgerPostResponse)
-async def update_account(user_ref: str, request: AccountEditRequest):
+def update_account(user_ref: str, request: AccountEditRequest):
     try:
         result = ledger_service.update_account(
             user_ref, request.account_name, **request.new_data.model_dump()
@@ -150,13 +150,13 @@ async def update_account(user_ref: str, request: AccountEditRequest):
 
 
 @router.delete("/accounts/{user_ref}", response_model=LedgerPostResponse)
-async def delete_account(user_ref: str, account_name: str = Query(min_length=1, max_length=200)):
+def delete_account(user_ref: str, account_name: str = Query(min_length=1, max_length=200)):
     deleted = ledger_service.delete_account(user_ref, account_name)
     return _found({"name": account_name} if deleted else None)
 
 
 @router.post("/accounts/{user_ref}/add-funds", response_model=LedgerPostResponse)
-async def add_funds(user_ref: str, request: AddFundsRequest):
+def add_funds(user_ref: str, request: AddFundsRequest):
     try:
         result = ledger_service.add_funds(user_ref, request.account_name, request.amount_cents)
     except ValueError as exc:
@@ -171,7 +171,7 @@ def list_accounts(user_ref: str):
 
 
 @router.post("/primary-funding", response_model=LedgerPostResponse)
-async def set_primary_funding(request: PrimaryFundingRequest):
+def set_primary_funding(request: PrimaryFundingRequest):
     try:
         result = ledger_service.set_primary_funding_account(
             request.user_ref, request.account_name
@@ -182,7 +182,7 @@ async def set_primary_funding(request: PrimaryFundingRequest):
 
 
 @router.post("/accounts/{user_ref}/set-default", response_model=LedgerPostResponse)
-async def set_default_account_endpoint(user_ref: str, request: SetDefaultRequest):
+def set_default_account_endpoint(user_ref: str, request: SetDefaultRequest):
     """Set an account as the default for its type (cash/bank/credit)."""
     try:
         result = ledger_service.set_default_account(user_ref, request.account_name)
@@ -192,7 +192,7 @@ async def set_default_account_endpoint(user_ref: str, request: SetDefaultRequest
 
 
 @router.post("/payment-profiles", response_model=LedgerPostResponse)
-async def upsert_payment_profile(request: PaymentProfileUpsertRequest):
+def upsert_payment_profile(request: PaymentProfileUpsertRequest):
     try:
         result = ledger_service.upsert_payment_profile(
             user_ref=request.user_ref,
