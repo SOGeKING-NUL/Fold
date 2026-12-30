@@ -4,11 +4,10 @@
 <p>Track expenses naturally—just speak, snap a receipt, or type. Fold understands Hinglish, extracts transaction details automatically, and maintains professional double-entry accounting. Built specifically for the Indian payment ecosystem.</p>
 
 <p>
-  <a href="https://fold-ai-one.vercel.app/"><strong>🚀 Live Demo</strong></a>
+  <a href="https://fold.ut34v.dev"><strong>🚀 Try it live</strong></a>
 </p>
 
-> [!WARNING]  
-> The backend hosted on Hugging Face Spaces is currently down. As a result, AI extraction, database operations, and other backend functionalities are unavailable. You can, however, still explore the static frontend interface.
+<img src="assests/fold-demo.gif" alt="A short tour of Fold: the receipt story on the landing page, then chat and reports" width="600">
 </div>
 
 
@@ -20,17 +19,15 @@ Fold is a production-grade, multi-modal financial extraction platform that simpl
 - **Advanced AI/ML Pipeline**: Integrates hosted Speech-to-Text (Whisper on Groq, or Sarvam), a hosted vision model that reads receipts and payment screenshots, and a custom-trained DistilBERT NLP classifier with 3 classification heads.
 - **Accounting Engine**: Implements a professional double-entry ledger database schema ensuring transaction integrity, balance protection, and clean audit logs.
 - **Hinglish & UPI Ecosystem Specialization**: Custom-trained to understand code-mixed Hinglish voice/text and resolve payment profiles (e.g. debiting HDFC Bank when GPay is mentioned).
-- **Production-Ready & Cloud-Native**: Dockerized with a security-hardened, non-root runner user configuration and automated deploy workflow using **GitHub Actions OIDC** to **Hugging Face Spaces**.
+- **Small enough for serverless**: The trained model runs as an 8-bit ONNX copy, and the whole backend install is about 224 MB (it was about 6.7 GB). Website and backend both run on **Vercel**.
 
 
 ## 🏗️ How It Works (System Architecture)
 
 Fold uses a sophisticated multi-stage pipeline to extract financial data from any input modality. The system is built for ultra-low latency with synchronous processing—no queues, no polling, just instant results.
 
-![Fold System Architecture](assests/fold.png)
-
 **Processing Flow:**
-1. **Input Layer:** Text, voice notes, or images (receipts/UPI screenshots)
+1. **Input Layer:** Text, voice notes, or images (receipts/UPI screenshots); bank statements come in as PDFs
 2. **Extraction Pipeline:** Modality-specific processing (speech-to-text for audio, a vision model for images)
 3. **NLP Classification:** Custom-trained DistilBERT model predicts category, payment method, and bank account
 4. **Ledger System:** Professional double-entry accounting with balance validation
@@ -46,21 +43,16 @@ Fold isn't just an expense tracker—it's a complete financial management system
 
 Fold accepts expenses in **any format** you prefer—no forms, no dropdowns, just natural input.
 
-![Text Input Demo](assests/text.gif)
+![Typing an expense in Fold](assests/shot-chat.webp)
 
 **🎤 Voice Input:**
 Record voice notes in Hindi, English, or Hinglish. Fold transcribes them with Whisper on Groq (or Sarvam, if configured) and automatically extracts transaction details.
 
-![Voice Input Demo](assests/audio.gif)
-
 **📸 Image Input:**
 - UPI payment screenshots (GPay, PhonePe, Paytm, etc.)
 - Physical receipts and bills
-- Bank statements
 
 A vision model reads the payment app, amount, payment method and bank from the image.
-
-![Image Input Demo](assests/image.gif)
 
 ---
 
@@ -105,7 +97,7 @@ Fold automatically figures out **which account to charge** based on payment meth
 **Supported Payment Providers:**
 GPay, PhonePe, Paytm, BHIM, CRED, BharatPe, Amazon Pay, Slice, Jupiter, Fi, Niyo, Freecharge, Mobikwik
 
-![Account Management](assests/accounts.jpg)
+![Accounts in Fold](assests/shot-accounts.webp)
 
 ---
 
@@ -131,12 +123,8 @@ Fold implements **real double-entry bookkeeping**—the same system used by acco
 2. Application layer validates balance before every transaction
 3. Frontend shows clear error messages
 
-![Transaction History](assests/transactions.jpg)
-
 **Balance Validation:**
 Fold prevents overspending by validating account balances before processing transactions. If your bank balance is less than the expense amount, the transaction is rejected with a clear error message.
-
-![Balance Validation](assests/balance%20validation.jpg)
 
 ---
 
@@ -164,30 +152,11 @@ Get instant insights into your spending patterns with beautiful visualizations.
 - 🔝 Top expenses list
 - 📋 Transaction history table
 
-![Reports Dashboard](assests/report.gif)
+![Reports in Fold](assests/shot-reports.webp)
 
 ---
 
-### 6. Multi-Platform Access
-
-**🤖 Telegram Bot:**
-Full-featured interface with inline keyboards and wizards.
-
-**Commands:**
-- `/expense` — Quick expense posting
-- `/income` — Record income
-- `/investment` — Track investments
-- `/transfer` — Transfer between accounts
-- `/balance` — Check account balances
-- `/weekly` — 7-day spending report
-- `/monthly` — Month-to-date report
-
-**Features:**
-- Voice note support (Hinglish/Hindi/English)
-- Image upload for receipts
-- Interactive category correction
-- Inline dashboard with action buttons
-- Onboarding wizard for account setup
+### 6. Web App & API
 
 **🌐 Web Dashboard:**
 Modern Next.js interface with Clerk authentication.
@@ -197,6 +166,8 @@ Modern Next.js interface with Clerk authentication.
 - Transaction history with filtering
 - Account management (add banks, link UPI apps)
 - Period toggle (weekly/monthly views)
+- Monthly limits per category, editing with undo, and CSV export
+- Bank statement import from PDF
 - Responsive design for mobile/desktop
 - Multi-modal input (text, audio, image upload)
 
@@ -269,9 +240,9 @@ Response: Full transaction details with extracted data
 ## ⚙️ Technology Stack
 
 ### Backend
-- **Language:** Python 3.11
+- **Language:** Python 3.12
 - **Framework:** FastAPI (async web framework)
-- **Database:** PostgreSQL (Supabase-hosted)
+- **Database:** PostgreSQL (Neon)
 - **Server:** Uvicorn (ASGI server)
 
 ### Machine Learning
@@ -288,11 +259,8 @@ Response: Full transaction details with extracted data
 - **Language:** TypeScript
 
 ### Infrastructure & Cloud Architecture
-- **Containerization:** Docker (custom production-optimized debian-slim image, non-root run user UID 1000)
-- **CI/CD Pipeline:** GitHub Actions (OIDC-based automated deployment to Hugging Face Spaces)
-- **Bot Platform:** Telegram Bot API
-- **Processing Model:** Synchronous low-latency pipeline (no queues, no polling)
-- **Deployment Platform:** Hugging Face Spaces (Docker SDK)
+- **Hosting:** Vercel, one project for the website (`web/`) and one for the backend (`src/`)
+- **Processing Model:** Synchronous pipeline (no queues, no polling)
 
 ---
 
@@ -320,9 +288,8 @@ Communicate naturally in mixed Hindi-English. No need to translate—speak/type 
 - **Smart Account Resolution:** Automatically figures out which account to charge
 - **Professional Accounting:** Double-entry ledger system with balance validation
 - **Zero Learning Curve:** Natural language input, no forms or categories to remember
-- **Continuous Learning:** Gets smarter from user corrections
 - **Real-Time Processing:** Synchronous pipeline with instant feedback (<7s for images)
-- **Multi-Platform:** Telegram bot + Web dashboard + REST API
+- **Web app + REST API**
 
 ---
 
