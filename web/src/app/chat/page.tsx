@@ -211,9 +211,9 @@ export default function ChatPage() {
 
   return (
     <div className="min-h-screen flex flex-col">
-      <main className="flex-1 px-4 pb-36 pt-8 mt-16 sm:pt-12">
-        <div className="w-full max-w-5xl mx-auto space-y-8">
-          <div className="text-center mb-10">
+      <main className="flex-1 px-4 pb-24 pt-8 mt-16 sm:px-8">
+        <div className="w-full max-w-[1400px] mx-auto space-y-8">
+          <div className="text-center mb-8">
             <div aria-hidden className="mb-5 flex items-end justify-center gap-1 sm:gap-3">
               {LINEUP.map(([name, look], i) => (
                 <span key={name} className="emote-pop" style={{ "--i": i } as CSSProperties}>
@@ -230,7 +230,7 @@ export default function ChatPage() {
             </p>
           </div>
 
-          <div className="mx-auto w-full max-w-4xl">
+          <div className="mx-auto w-full max-w-6xl">
             <PromptInputBox
               onSend={handleSendMessage}
               isLoading={isLoading}
@@ -264,148 +264,150 @@ export default function ChatPage() {
             </div>
           )}
 
-          {resultData && resultData.extracted_data && (
-            <div className="mx-auto w-full max-w-2xl animate-in fade-in slide-in-from-bottom-4 duration-300 motion-reduce:animate-none">
-              <div className="rounded-2xl border border-night-line bg-night-raised">
-                <div className="flex items-start justify-between gap-4 rounded-t-[15px] bg-receipt p-5 font-mono text-ink">
-                  <div>
-                    <div className="text-sm font-bold mb-2">Transaction recorded</div>
-                    <div className="text-xs text-ink-soft">
-                      <span className="capitalize">
-                        {resultData.extracted_data.payment_method || "unknown"}
-                      </span>
-                      {resultData.extracted_data.payment_provider && (
-                        <span> • {resultData.extracted_data.payment_provider}</span>
-                      )}
-                      <span className="block mt-1 capitalize">
-                        {resultData.extracted_data.cash_flow || "expense"}
-                      </span>
-                    </div>
-                  </div>
-                  <div className="tnum text-3xl font-bold">
-                    ₹{resultData.extracted_data.amount?.toLocaleString("en-IN")}
-                  </div>
-                </div>
-
-                <div className="p-5 space-y-4">
-                  {alertBudget && (
-                    <p className={`font-semibold ${alertBudget.status === "over" ? "text-tomato-lift" : "text-mustard"}`}>
-                      {budgetLine(alertBudget)}
-                    </p>
-                  )}
-
-                  {resultData.extracted_data.merchant && (
-                    <div className="flex items-center gap-3 p-3 rounded-2xl border border-night-line">
-                      <div className="text-sm text-cream-soft min-w-20">Merchant</div>
-                      <div className="text-sm font-semibold text-cream">
-                        {resultData.extracted_data.merchant}
+          <div className={`mx-auto max-w-6xl ${resultData ? "grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]" : ""}`}>
+            {resultData && resultData.extracted_data && (
+              <div className="w-full animate-in fade-in slide-in-from-bottom-4 duration-300 motion-reduce:animate-none">
+                <div className="rounded-2xl border border-night-line bg-night-raised">
+                  <div className="flex items-start justify-between gap-4 rounded-t-[15px] bg-receipt p-5 font-mono text-ink">
+                    <div>
+                      <div className="text-sm font-bold mb-2">Transaction recorded</div>
+                      <div className="text-xs text-ink-soft">
+                        <span className="capitalize">
+                          {resultData.extracted_data.payment_method || "unknown"}
+                        </span>
+                        {resultData.extracted_data.payment_provider && (
+                          <span> • {resultData.extracted_data.payment_provider}</span>
+                        )}
+                        <span className="block mt-1 capitalize">
+                          {resultData.extracted_data.cash_flow || "expense"}
+                        </span>
                       </div>
                     </div>
-                  )}
-
-                  <div className="border border-night-line rounded-2xl p-4">
-                    <div className="flex items-center justify-between mb-3">
-                      <div className="flex items-center gap-3">
-                        <Emote
-                          key={resultData.extracted_data.category}
-                          name={categoryEmote(resultData.extracted_data.category)}
-                          className="emote-pop size-12"
-                        />
-                        <div>
-                          <div className="text-sm text-cream-soft">Category</div>
-                          <div className="text-base font-semibold text-cream">
-                            {categoryName(resultData.extracted_data.category || "unknown")}
-                          </div>
-                        </div>
-                      </div>
-                      {resultData.ledger_result?.id && (
-                        <div className="text-right">
-                          <div className="text-sm text-cream-soft">Journal ID</div>
-                          <div className="tnum text-sm font-mono text-cream">
-                            #{resultData.ledger_result.id}
-                          </div>
-                        </div>
-                      )}
+                    <div className="tnum text-3xl font-bold">
+                      ₹{resultData.extracted_data.amount?.toLocaleString("en-IN")}
                     </div>
+                  </div>
 
-                    {resultData.ledger_result?.id && (
-                      <CategoryPicker
-                        key={resultData.ledger_result.id}
-                        transactionId={resultData.ledger_result.id}
-                        category={resultData.extracted_data.category}
-                        onChanged={(id, category) =>
-                          setResultData((prev) =>
-                            prev?.ledger_result?.id === id
-                              ? {
-                                  ...prev,
-                                  // The alert described the old category.
-                                  budget_alert: null,
-                                  extracted_data: { ...prev.extracted_data, category },
-                                }
-                              : prev,
-                          )
-                        }
-                      />
+                  <div className="p-5 space-y-4">
+                    {alertBudget && (
+                      <p className={`font-semibold ${alertBudget.status === "over" ? "text-tomato-lift" : "text-mustard"}`}>
+                        {budgetLine(alertBudget)}
+                      </p>
                     )}
+
+                    {resultData.extracted_data.merchant && (
+                      <div className="flex items-center gap-3 p-3 rounded-2xl border border-night-line">
+                        <div className="text-sm text-cream-soft min-w-20">Merchant</div>
+                        <div className="text-sm font-semibold text-cream">
+                          {resultData.extracted_data.merchant}
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="border border-night-line rounded-2xl p-4">
+                      <div className="flex items-center justify-between mb-3">
+                        <div className="flex items-center gap-3">
+                          <Emote
+                            key={resultData.extracted_data.category}
+                            name={categoryEmote(resultData.extracted_data.category)}
+                            className="emote-pop size-12"
+                          />
+                          <div>
+                            <div className="text-sm text-cream-soft">Category</div>
+                            <div className="text-base font-semibold text-cream">
+                              {categoryName(resultData.extracted_data.category || "unknown")}
+                            </div>
+                          </div>
+                        </div>
+                        {resultData.ledger_result?.id && (
+                          <div className="text-right">
+                            <div className="text-sm text-cream-soft">Journal ID</div>
+                            <div className="tnum text-sm font-mono text-cream">
+                              #{resultData.ledger_result.id}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+
+                      {resultData.ledger_result?.id && (
+                        <CategoryPicker
+                          key={resultData.ledger_result.id}
+                          transactionId={resultData.ledger_result.id}
+                          category={resultData.extracted_data.category}
+                          onChanged={(id, category) =>
+                            setResultData((prev) =>
+                              prev?.ledger_result?.id === id
+                                ? {
+                                    ...prev,
+                                    // The alert described the old category.
+                                    budget_alert: null,
+                                    extracted_data: { ...prev.extracted_data, category },
+                                  }
+                                : prev,
+                            )
+                          }
+                        />
+                      )}
+                    </div>
+
+                    <details className="group">
+                      <summary className="flex items-center justify-between cursor-pointer p-3 rounded-2xl hover:bg-cream/5 transition-colors">
+                        <span className="text-sm text-cream-soft">Technical Details</span>
+                        <ChevronDown className="size-4 text-cream-soft transition-transform group-open:rotate-180" />
+                      </summary>
+                      <div className="mt-2 p-4 rounded-2xl border border-night-line">
+                        <div className="grid grid-cols-2 gap-3 text-xs">
+                          {[
+                            ["Amount Source", resultData.extracted_data.amount_source || "llm"],
+                            ["UPI Evidence", resultData.extracted_data.payment_method === "upi" ? "Yes" : "No"],
+                            ["Provider", resultData.extracted_data.payment_provider || "None"],
+                            ["Bank Account", resultData.extracted_data.bank_account || "None"],
+                          ].map(([label, value]) => (
+                            <div key={label}>
+                              <div className="text-cream-soft mb-1">{label}</div>
+                              <div className="text-cream font-mono">{value}</div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    </details>
                   </div>
 
-                  <details className="group">
-                    <summary className="flex items-center justify-between cursor-pointer p-3 rounded-2xl hover:bg-cream/5 transition-colors">
-                      <span className="text-sm text-cream-soft">Technical Details</span>
-                      <ChevronDown className="size-4 text-cream-soft transition-transform group-open:rotate-180" />
-                    </summary>
-                    <div className="mt-2 p-4 rounded-2xl border border-night-line">
-                      <div className="grid grid-cols-2 gap-3 text-xs">
-                        {[
-                          ["Amount Source", resultData.extracted_data.amount_source || "llm"],
-                          ["UPI Evidence", resultData.extracted_data.payment_method === "upi" ? "Yes" : "No"],
-                          ["Provider", resultData.extracted_data.payment_provider || "None"],
-                          ["Bank Account", resultData.extracted_data.bank_account || "None"],
-                        ].map(([label, value]) => (
-                          <div key={label}>
-                            <div className="text-cream-soft mb-1">{label}</div>
-                            <div className="text-cream font-mono">{value}</div>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  </details>
-                </div>
-
-                <div className="flex items-center justify-between gap-3 px-5 py-3 border-t border-night-line text-sm text-cream-soft">
-                  <span>Saved successfully</span>
-                  <Link href="/transactions" className="text-cream hover:underline">
-                    View all transactions →
-                  </Link>
+                  <div className="flex items-center justify-between gap-3 px-5 py-3 border-t border-night-line text-sm text-cream-soft">
+                    <span>Saved successfully</span>
+                    <Link href="/transactions" className="text-cream hover:underline">
+                      View all transactions →
+                    </Link>
+                  </div>
                 </div>
               </div>
-            </div>
-          )}
+            )}
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-8">
-            {([
-              { href: "/accounts", art: "card", title: "Add Payment Method", line: "Connect your bank, card, or wallet" },
-              { href: "/reports", art: "coin", title: "View Reports", line: "See your spending insights" },
-              { href: "/transactions", art: "book", title: "All Transactions", line: "View your complete history" },
-            ] as const).map((card) => (
-              <Link
-                key={card.href}
-                href={card.href}
-                className="group flex items-center gap-4 rounded-2xl border border-night-line bg-night-raised p-5 transition-[transform,border-color] duration-150 hover:border-cream/40 active:scale-[0.97]"
-              >
-                <Emote
-                  name={card.art}
-                  className="size-14 transition-transform duration-200 ease-(--ease-squash) motion-safe:group-hover:-rotate-6 motion-safe:group-hover:scale-110"
-                />
-                <div>
-                  <h3 className="text-lg font-semibold text-cream">{card.title}</h3>
-                  <p className="text-sm text-cream-soft">{card.line}</p>
-                </div>
-              </Link>
-            ))}
+            <div className={`grid grid-cols-1 gap-4 ${resultData ? "" : "pt-4 md:grid-cols-3"}`}>
+              {([
+                { href: "/accounts", art: "card", title: "Add Payment Method", line: "Connect your bank, card, or wallet" },
+                { href: "/reports", art: "coin", title: "View Reports", line: "See your spending insights" },
+                { href: "/transactions", art: "book", title: "All Transactions", line: "View your complete history" },
+              ] as const).map((card) => (
+                <Link
+                  key={card.href}
+                  href={card.href}
+                  className="group flex items-center gap-4 rounded-2xl border border-night-line bg-night-raised p-5 transition-[transform,border-color] duration-150 hover:border-cream/40 active:scale-[0.97]"
+                >
+                  <Emote
+                    name={card.art}
+                    className="size-14 transition-transform duration-200 ease-(--ease-squash) motion-safe:group-hover:-rotate-6 motion-safe:group-hover:scale-110"
+                  />
+                  <div>
+                    <h3 className="text-lg font-semibold text-cream">{card.title}</h3>
+                    <p className="text-sm text-cream-soft">{card.line}</p>
+                  </div>
+                </Link>
+              ))}
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-center gap-3 pt-12 pb-4">
+          <div className={`flex-wrap items-center justify-center gap-3 pt-4 ${resultData ? "hidden" : "flex"}`}>
             {([
               ["phone", "Image Recognition"],
               ["mic", "Voice Input"],

@@ -7,7 +7,7 @@ import { categoryName } from "./LimitPopover";
 export default function BiggestSpends({ spends }: { spends: Transaction[] }) {
   return (
     <section aria-labelledby="biggest">
-      <Receipt className="mx-auto">
+      <Receipt className="mx-auto w-full!">
         <h2 id="biggest" className="border-b-2 border-dashed border-ink/30 pb-2 text-base font-bold">
           Biggest spends
         </h2>

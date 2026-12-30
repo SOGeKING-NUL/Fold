@@ -11,7 +11,7 @@ export default function PaidWith({ methods }: { methods: BreakdownRow[] }) {
   const total = rows.reduce((sum, m) => sum + m.amount_minor, 0);
 
   return (
-    <section aria-labelledby="paid">
+    <section aria-labelledby="paid" className="rounded-2xl border border-night-line bg-night-raised p-4">
       <h2 id="paid" className="text-xl font-bold">How you paid</h2>
       {total ? (
         <>

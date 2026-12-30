@@ -92,7 +92,7 @@ export function usePendingDeletes(getToken: () => Promise<string | null>, onDele
 
 export function UndoToasts({ pending, onUndo }: { pending: Pending[]; onUndo: (id: number) => void }) {
   return (
-    <div aria-live="polite" className="fixed inset-x-3 bottom-4 z-50 flex flex-col items-center gap-2">
+    <div aria-live="polite" className="fixed inset-x-3 bottom-16 z-50 flex flex-col items-center gap-2">
       <AnimatePresence mode="popLayout">
         {pending
           .filter((p) => !p.sent)

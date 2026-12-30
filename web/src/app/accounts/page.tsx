@@ -134,10 +134,10 @@ export default function AccountsPage() {
       )}
 
 
-      <main className="max-w-7xl mx-auto px-4 pb-36 pt-8 mt-16">
+      <main className="max-w-[1600px] mx-auto px-4 pb-20 pt-6 mt-16 sm:px-8">
         <p role="status" className="sr-only">{announcement}</p>
-        <div className="mb-8">
-          <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
+        <div className="mb-6">
+          <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-5">
             <div className="flex items-center gap-4">
               <Emote name="card" className="emote-pop size-16" />
               <div>
@@ -223,11 +223,11 @@ export default function AccountsPage() {
         </div>
 
 
-        <div className="min-h-[500px]">
+        <div className="min-h-[360px]">
           {activeTab === "overview" && (
             <div className="space-y-6">
               {accounts.length === 0 ? (
-                <div className="text-center py-20">
+                <div className="rounded-2xl border border-night-line bg-night-raised px-4 py-12 text-center">
                   <Emote name="card" className="mx-auto mb-4 size-28" />
                   <h3 className="text-xl font-semibold text-cream mb-2">No accounts yet</h3>
                   <p className="text-cream-soft mb-6">Get started by adding your first account</p>
@@ -236,9 +236,9 @@ export default function AccountsPage() {
                   </button>
                 </div>
               ) : (
-                <>
+                <div className={`grid items-start gap-6 ${cardAccounts.length > 0 ? "xl:grid-cols-[32rem_minmax(0,1fr)]" : ""}`}>
                   {cardAccounts.length > 0 && (
-                    <div className="mb-8">  
+                    <div className="min-w-0 rounded-2xl border border-night-line bg-night-raised p-4 sm:p-5">
                       <h3 className="text-lg font-semibold text-cream mb-4">Featured Card</h3>
                       <div className="relative">
                         <div className="flex items-center justify-center">
@@ -264,9 +264,9 @@ export default function AccountsPage() {
                                     company={acc.institution_name || "Bank"}
                                     cardNumber={acc.account_number_last4 ? `•••• •••• •••• ${acc.account_number_last4}` : "•••• •••• •••• ••••"}
                                     cardHolder={acc.name.toUpperCase()}
-                                    width={380}
+                                    width={330}
                                   />
-                                  <div className="mt-6 flex items-center justify-center gap-4">
+                                  <div className="mt-4 flex items-center justify-center gap-4">
                                     <div className="text-center">
                                       <p className="text-sm text-cream-soft mb-1">Balance</p>
                                       <p className={`text-2xl font-bold ${balance < 0 ? 'text-tomato-lift' : 'text-cream'}`}>
@@ -303,7 +303,7 @@ export default function AccountsPage() {
                         </div>
 
                         {cardAccounts.length > 1 && (
-                          <div className="flex justify-center gap-2 mt-6">
+                          <div className="flex justify-center gap-2 mt-4">
                             {cardAccounts.map((_, index) => (
                               <button
                                 key={index}
@@ -320,7 +320,7 @@ export default function AccountsPage() {
 
                   <div>
                     <h3 className="text-lg font-semibold text-cream mb-4">Quick Access</h3>
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4 max-h-[400px] overflow-y-auto pr-2">
+                    <div className="grid grid-cols-1 gap-4 md:grid-cols-2 2xl:grid-cols-3">
                       {accounts.slice(0, 6).map((acc) => (
                         <AccountCard key={acc.id} account={acc} userRef={userRef} onEdit={(opener) => openForm(acc, opener)} onRefresh={fetchAccounts} />
                       ))}
@@ -334,13 +334,13 @@ export default function AccountsPage() {
                       </button>
                     )}
                   </div>
-                </>
+                </div>
               )}
             </div>
           )}
 
           {activeTab === "cards" && (
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 max-h-[600px] overflow-y-auto pr-2">
+            <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-6 max-h-[600px] overflow-y-auto pr-2">
               {cardAccounts.map((acc) => {
                 const balance = acc.balance / 100;
 
@@ -373,7 +373,7 @@ export default function AccountsPage() {
           )}
 
           {activeTab === "cash" && (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 max-h-[600px] overflow-y-auto pr-2">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-4 max-h-[600px] overflow-y-auto pr-2">
               {cashAccounts.map((acc) => {
                 const balance = acc.balance / 100;
                 return (

@@ -164,7 +164,7 @@ export default function TransactionsView({ getToken }: { getToken: () => Promise
 
   return (
     <MotionConfig reducedMotion="user">
-      <main className="mx-auto w-full max-w-5xl space-y-6 px-4 pb-36 pt-24 sm:px-6">
+      <main className="mx-auto w-full max-w-[1600px] space-y-6 px-4 pb-24 pt-22 sm:px-8">
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div className="flex items-center gap-4">
             <Emote name="ticket" className="emote-pop size-16" />
@@ -186,72 +186,75 @@ export default function TransactionsView({ getToken }: { getToken: () => Promise
           </p>
         )}
 
-        <BalanceCards accounts={accounts} />
+        <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-6 xl:grid-cols-[20rem_minmax(0,1fr)]">
+          <div className="space-y-6 xl:sticky xl:top-22 xl:[&_search>label]:flex-auto xl:[&_search>select]:flex-auto">
+            <BalanceCards accounts={accounts} />
+            <Filters filters={filters} onChange={setFilters} />
+          </div>
 
-        <Filters filters={filters} onChange={setFilters} />
-
-        <div id="ledger" tabIndex={-1} aria-busy={busy} className="rounded-2xl border border-night-line bg-night px-2 py-5 outline-none sm:px-5">
-          {failed?.key === key ? (
-            <div role="alert" className="space-y-3 py-10 text-center">
-              <p>Could not load your transactions. {failed.text}</p>
-              <button type="button" onClick={() => setVersion((v) => v + 1)} className={SECONDARY}>
-                Try again
-              </button>
-            </div>
-          ) : !page ? (
-            <Skeleton />
-          ) : (
-            <motion.div
-              // The first load prints in over the space the skeleton held.
-              initial={{ clipPath: "inset(-1% -1% 100% -1%)" }}
-              animate={{ clipPath: "inset(-1% -1% -1% -1%)" }}
-              transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
-              className={`transition-opacity duration-150 ${busy ? "opacity-50" : ""}`}
-            >
-              {visible.length ? (
-                <TransactionTable
-                  key={page.key}
-                  transactions={visible}
-                  onSave={save}
-                  onDelete={remove}
-                  errors={errors}
-                  partialDay={hasMore ? istDay(rows[rows.length - 1].occurred_at) : undefined}
-                />
-              ) : (
-                <div className="space-y-4 py-14 text-center">
-                  <Emote name={filtered ? "ticket" : "chai"} className="mx-auto size-24" />
-                  <p className="text-xl font-semibold">
-                    {filtered ? "Nothing matches these filters." : "Nothing on the roll yet."}
-                  </p>
-                  {!filtered && (
-                    <>
-                      <p className="text-cream-soft">Tell Fold what you spent, or import a bank statement above.</p>
-                      <Link href="/chat" className={PRIMARY}>
-                        Add your first spend
-                      </Link>
-                    </>
-                  )}
-                </div>
-              )}
-              {total > 0 && (
-                <div className="flex flex-col items-center gap-3 pt-8">
-                  <p className="tnum text-sm text-cream-soft">
-                    Showing {visible.length} of {total}
-                  </p>
-                  {hasMore && (
-                    <button type="button" onClick={loadMore} disabled={loadingMore || busy} className={SECONDARY}>
-                      {loadingMore ? "Loading…" : "Load more"}
-                    </button>
-                  )}
-                  {moreError && (
-                    <p role="alert" className="text-sm text-tomato-lift">
-                      Could not load more. {moreError}
+          <div id="ledger" tabIndex={-1} aria-busy={busy} className="rounded-2xl border border-night-line bg-night px-2 py-5 outline-none sm:px-5">
+            {failed?.key === key ? (
+              <div role="alert" className="space-y-3 py-10 text-center">
+                <p>Could not load your transactions. {failed.text}</p>
+                <button type="button" onClick={() => setVersion((v) => v + 1)} className={SECONDARY}>
+                  Try again
+                </button>
+              </div>
+            ) : !page ? (
+              <Skeleton />
+            ) : (
+              <motion.div
+                // The first load prints in over the space the skeleton held.
+                initial={{ clipPath: "inset(-1% -1% 100% -1%)" }}
+                animate={{ clipPath: "inset(-1% -1% -1% -1%)" }}
+                transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
+                className={`transition-opacity duration-150 ${busy ? "opacity-50" : ""}`}
+              >
+                {visible.length ? (
+                  <TransactionTable
+                    key={page.key}
+                    transactions={visible}
+                    onSave={save}
+                    onDelete={remove}
+                    errors={errors}
+                    partialDay={hasMore ? istDay(rows[rows.length - 1].occurred_at) : undefined}
+                  />
+                ) : (
+                  <div className="space-y-4 py-14 text-center">
+                    <Emote name={filtered ? "ticket" : "chai"} className="mx-auto size-24" />
+                    <p className="text-xl font-semibold">
+                      {filtered ? "Nothing matches these filters." : "Nothing on the roll yet."}
                     </p>
-                  )}
-                </div>
-              )}
-            </motion.div>
-          )}
+                    {!filtered && (
+                      <>
+                        <p className="text-cream-soft">Tell Fold what you spent, or import a bank statement above.</p>
+                        <Link href="/chat" className={PRIMARY}>
+                          Add your first spend
+                        </Link>
+                      </>
+                    )}
+                  </div>
+                )}
+                {total > 0 && (
+                  <div className="flex flex-col items-center gap-3 pt-8">
+                    <p className="tnum text-sm text-cream-soft">
+                      Showing {visible.length} of {total}
+                    </p>
+                    {hasMore && (
+                      <button type="button" onClick={loadMore} disabled={loadingMore || busy} className={SECONDARY}>
+                        {loadingMore ? "Loading…" : "Load more"}
+                      </button>
+                    )}
+                    {moreError && (
+                      <p role="alert" className="text-sm text-tomato-lift">
+                        Could not load more. {moreError}
+                      </p>
+                    )}
+                  </div>
+                )}
+              </motion.div>
+            )}
+          </div>
         </div>
       </main>
       <UndoToasts pending={pending} onUndo={undo} />

@@ -19,6 +19,11 @@ import Summary from "./Summary";
 
 const PERIODS = [["weekly", "Week"], ["monthly", "Month"], ["quarterly", "3 months"]] as const;
 
+/** On wide screens the page fills the space between navbar and sea, and long lists scroll inside their panel. */
+export const FIT = "flex flex-col gap-6 xl:h-[calc(100dvh-10rem)] xl:min-h-[40rem] xl:gap-4";
+export const COLUMNS =
+  "grid grid-cols-[minmax(0,1fr)] gap-6 xl:min-h-0 xl:flex-1 xl:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)_20rem] xl:grid-rows-[minmax(0,1fr)] xl:gap-4";
+
 function LimitAlerts({ budgets }: { budgets: DashboardData["budgets"] }) {
   const flagged = budgets
     .filter((b) => b.status !== "ok")
@@ -80,8 +85,8 @@ export default function ReportsView({ data, period, busy, onPeriod, onLimit }: P
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="space-y-8">
-        <header className="flex flex-wrap items-end justify-between gap-4">
+      <div className={empty ? "space-y-8" : FIT}>
+        <header className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-4">
             <Emote name="coin" className="emote-pop size-16" />
             <div>
@@ -89,6 +94,11 @@ export default function ReportsView({ data, period, busy, onPeriod, onLimit }: P
               <p className="mt-1 text-cream-soft">{data.period_label}</p>
             </div>
           </div>
+          {!empty && (
+            <div className="order-last w-full empty:hidden xl:order-none xl:w-auto">
+              <LimitAlerts budgets={data.budgets} />
+            </div>
+          )}
           {!empty && <Segmented label="Period" options={PERIODS} value={period} onChange={onPeriod} />}
         </header>
 
@@ -110,14 +120,15 @@ export default function ReportsView({ data, period, busy, onPeriod, onLimit }: P
             <BalanceCards accounts={data.accounts} />
           </>
         ) : (
-          <div aria-busy={busy} className={`space-y-8 transition-opacity duration-200 ${busy ? "opacity-50" : ""}`}>
-            <LimitAlerts budgets={data.budgets} />
-            <Summary data={data} />
-            <SpendChart data={data} />
-            <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-8 lg:grid-cols-[minmax(0,1fr)_340px]">
-              <CategoryList data={data} onLimit={onLimit} adder={adder} />
-              <div className="space-y-8">
-                <BiggestSpends spends={data.top_expenses} />
+          <div aria-busy={busy} className={`${COLUMNS} transition-opacity duration-200 ${busy ? "opacity-50" : ""}`}>
+            <div className="flex min-w-0 flex-col gap-6 xl:min-h-0 xl:gap-4">
+              <Summary data={data} />
+              <SpendChart data={data} />
+            </div>
+            <CategoryList data={data} onLimit={onLimit} adder={adder} />
+            <div className="thin-scroll grid content-start gap-6 md:grid-cols-2 xl:grid-cols-1 xl:gap-4 xl:overflow-y-auto">
+              <BiggestSpends spends={data.top_expenses} />
+              <div className="space-y-6 xl:space-y-4">
                 <PaidWith methods={data.by_payment_method} />
                 <BalanceCards accounts={data.accounts} />
               </div>

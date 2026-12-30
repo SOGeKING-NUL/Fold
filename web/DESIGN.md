@@ -5,7 +5,8 @@ One idea: **a till receipt that folds.** Everything you spend gets printed on it
 ## Surfaces
 - **Paper** (`bg-paper`, `text-ink`): landing hero, login, sign-up.
 - **Night** (`bg-night`, `text-cream`): the lower half of the landing page and the whole signed-in app. Raised panels are `bg-night-raised` with a `border-night-line` hairline.
-- **Dusk** (`AppSky`): the gradient behind every signed-in page. Each page has its own horizon and glow colour, mixed into night so cream text stays readable. Controls that sit straight on it need `bg-night`. Drawn waves close the page, so give `main` `pb-36`.
+- **Sea** (`AppSea`): behind every signed-in page, Hokusai's Great Wave recoloured into navy and lighter blues (`public/art/great-wave.webp`, and a tighter crop for phones). It stays fixed. Its lightest blue is capped so `cream-soft` keeps 4.5:1 on it, but red text and controls need a panel or `bg-night`. A strip of drawn sea with the paper boat is fixed to the bottom of the screen, so give `main` at least `pb-18`.
+- **Wide screens**: signed-in pages go up to 1600px and use columns. Reports fits between navbar and sea from `xl` up, and long lists scroll inside their own panel (`thin-scroll`).
 - **Receipt** (`bg-receipt`, `text-ink`, `font-mono`): only for things that really are a receipt or a ledger line. Torn zigzag ends, no rounded corners.
 
 ## Colour
@@ -24,7 +25,7 @@ Tokens live in `src/app/globals.css`. Never hard-code a hex in a component.
 Thick, slightly wobbly navy ink outlines, flat gouache fill with grain, a few short ink detail strokes, one or two white highlights. A rough navy brush block may sit behind a group.
 - Three painted pieces: `public/art/auto.webp`, `chai.webp`, `shoe.webp`.
 - The rest are SVG in `src/components/art`, drawn to match and split into named parts so they can move.
-- Original drawings only. No brand logos.
+- Original drawings only, with one exception: the Great Wave behind the app, a public domain print (The Met, object 45434, CC0). No brand logos.
 - In the app the same objects are small stickers: `<Emote>`, with `categoryEmote` and `accountEmote` for which goes with what. They are decoration, so a name always sits next to them.
 - On night, objects need a cream sticker edge or the navy outline disappears.
 

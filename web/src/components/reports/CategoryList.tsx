@@ -64,7 +64,7 @@ function Row({ row, budget, data, scale, onLimit, onRemove }: {
   })}`;
 
   return (
-    <li className="group relative border-t border-night-line py-3.5 first:border-0">
+    <li className="group relative border-t border-night-line py-3.5 first:border-0 xl:py-2.5">
       <div className="flex items-center gap-2.5">
         <Emote name={categoryEmote(row.key)} className="size-9" />
         <Link href={href} className="min-w-0 flex-1 truncate font-semibold after:absolute after:inset-0 group-hover:underline">
@@ -114,7 +114,7 @@ function Row({ row, budget, data, scale, onLimit, onRemove }: {
         {mark !== null && <span className="absolute -inset-y-1 w-0.5 -translate-x-1/2 bg-mustard" style={{ left: `${mark}%` }} />}
       </div>
 
-      <div className="mt-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-sm text-cream-soft">
+      <div className="mt-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 xl:mt-1 text-sm text-cream-soft">
         <p className="flex items-center gap-1">
           {change === null ? (
             row.amount_minor > 0 && (monthly ? "Nothing last month" : `Nothing in the ${PERIOD_WORDS[data.period].before.toLowerCase()}`)
@@ -168,10 +168,10 @@ export default function CategoryList({ data, onLimit, adder }: { data: Dashboard
   const scale = Math.max(biggest, Math.min(Math.max(0, ...limits), biggest * 1.5));
 
   return (
-    <section id="where" aria-labelledby="where-title" className="scroll-mt-32 rounded-2xl border border-night-line bg-night-raised p-4 sm:p-6">
+    <section id="where" aria-labelledby="where-title" className="scroll-mt-32 rounded-2xl border border-night-line bg-night-raised p-4 sm:p-6 xl:flex xl:min-h-0 xl:flex-col xl:p-5">
       <h2 id="where-title" className="text-xl font-bold">Where it went</h2>
       {rows.length ? (
-        <ul className="mt-2">
+        <ul className="thin-scroll mt-2 xl:-mr-3 xl:min-h-0 xl:flex-1 xl:overflow-y-auto xl:pr-3">
           {rows.map((row) => (
             <Row
               key={row.key}
@@ -188,7 +188,7 @@ export default function CategoryList({ data, onLimit, adder }: { data: Dashboard
         <p className="mt-2 text-cream-soft">Nothing spent in this window.</p>
       )}
       <div className="border-t border-night-line pt-3">
-        <AddLimit categories={CATEGORIES.filter((c) => !rows.some((r) => r.key === c))} adder={adder} side="left" />
+        <AddLimit categories={CATEGORIES.filter((c) => !rows.some((r) => r.key === c))} adder={adder} side="up" />
       </div>
     </section>
   );

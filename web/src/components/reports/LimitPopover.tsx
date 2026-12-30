@@ -33,21 +33,28 @@ export function usePopover() {
 }
 
 const SIDES = {
-  left: ["left-0", "top left"],
-  right: ["right-0", "top right"],
-  center: ["left-1/2 -translate-x-1/2", "top center"],
+  up: ["bottom-full left-0 mb-2 w-80 max-w-[80vw]", "bottom left"],
+  right: ["top-full right-0 mt-2 w-64", "top right"],
+  center: ["top-full left-1/2 mt-2 w-80 max-w-[80vw] -translate-x-1/2", "top center"],
 } as const;
 
 export function Popover({ open, side, children }: { open: boolean; side: keyof typeof SIDES; children: React.ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  // The last rows open past the edge of their scrolling list, or under the sea.
+  useEffect(() => {
+    if (open) box.current?.scrollIntoView({ block: "nearest" });
+  }, [open]);
+
   return (
     <AnimatePresence>
       {open && (
         <motion.div
+          ref={box}
           initial={{ opacity: 0, scale: 0.95 }}
           animate={{ opacity: 1, scale: 1, transition: { duration: 0.15 } }}
           exit={{ opacity: 0, scale: 0.95, transition: { duration: 0.1 } }}
           style={{ transformOrigin: SIDES[side][1] }}
-          className={`absolute top-full mt-2 w-64 rounded-2xl border border-night-line bg-night p-4 text-left shadow-2xl ${SIDES[side][0]}`}
+          className={`absolute scroll-mb-16 rounded-2xl border border-night-line bg-night p-4 text-left shadow-2xl ${SIDES[side][0]}`}
         >
           {children}
         </motion.div>
@@ -108,7 +115,7 @@ export interface Adder {
 }
 
 /** "Add a limit" for categories that have no row yet: pick one, then the same form. */
-export function AddLimit({ categories, adder, side }: { categories: readonly string[]; adder: Adder; side: "left" | "center" }) {
+export function AddLimit({ categories, adder, side }: { categories: readonly string[]; adder: Adder; side: "up" | "center" }) {
   const { open, setOpen, wrap, trigger } = usePopover();
   const [picked, setPicked] = useState<string | null>(null);
 
@@ -146,9 +153,9 @@ export function AddLimit({ categories, adder, side }: { categories: readonly str
                       type="button"
                       autoFocus={i === 0}
                       onClick={() => setPicked(key)}
-                      className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-sm hover:bg-night-raised"
+                      className="flex w-full cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1.5 text-sm hover:bg-night-raised"
                     >
-                      <Emote name={categoryEmote(key)} className="size-7" />
+                      <Emote name={categoryEmote(key)} className="size-6" />
                       {categoryName(key)}
                     </button>
                   </li>

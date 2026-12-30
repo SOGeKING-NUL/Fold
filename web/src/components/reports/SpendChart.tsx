@@ -69,9 +69,9 @@ export default function SpendChart({ data }: { data: DashboardData }) {
     );
 
   return (
-    <section aria-labelledby="pace" className="rounded-2xl border border-night-line bg-night-raised p-4 sm:p-6">
+    <section aria-labelledby="pace" className="relative rounded-2xl border border-night-line bg-night-raised p-4 sm:p-6 xl:flex xl:min-h-0 xl:flex-1 xl:flex-col xl:p-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 flex-1 basis-72">
+        <div className="min-w-0 flex-1 basis-72 xl:basis-56">
           <h2 id="pace" className="text-xl font-bold">
             {monthly ? "Are you going to overshoot?" : "How it added up"}
           </h2>
@@ -92,7 +92,7 @@ export default function SpendChart({ data }: { data: DashboardData }) {
               </>
             )}
           </ul>
-          <div className="mt-3 h-64 sm:h-80" role="img" aria-label={`Spending chart. ${verdict}`}>
+          <div className="mt-3 h-64 sm:h-80 xl:h-auto xl:min-h-0 xl:flex-1" role="img" aria-label={`Spending chart. ${verdict}`}>
             <ResponsiveContainer width="100%" height="100%">
               <ComposedChart data={rows} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
                 <CartesianGrid vertical={false} stroke="var(--night-line)" />
@@ -165,21 +165,23 @@ export default function SpendChart({ data }: { data: DashboardData }) {
               </ComposedChart>
             </ResponsiveContainer>
           </div>
-          <table className="sr-only">
-            <caption>Spending by day</caption>
-            <thead>
-              <tr><th>Day</th><th>{words.now}</th><th>{words.before}</th></tr>
-            </thead>
-            <tbody>
-              {rows.map((r) => (
-                <tr key={r.index}>
-                  <th>{r.day ?? r.index + 1}</th>
-                  <td>{r.daySpent !== undefined && formatINR(r.daySpent)}</td>
-                  <td>{r.dayPrevious !== undefined && formatINR(r.dayPrevious)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <div className="sr-only">
+            <table>
+              <caption>Spending by day</caption>
+              <thead>
+                <tr><th>Day</th><th>{words.now}</th><th>{words.before}</th></tr>
+              </thead>
+              <tbody>
+                {rows.map((r) => (
+                  <tr key={r.index}>
+                    <th>{r.day ?? r.index + 1}</th>
+                    <td>{r.daySpent !== undefined && formatINR(r.daySpent)}</td>
+                    <td>{r.dayPrevious !== undefined && formatINR(r.dayPrevious)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </>
       ) : null}
     </section>
